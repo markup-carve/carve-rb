@@ -57,3 +57,14 @@
 # EMPTY IS THE GOAL STATE. An empty file means this gem renders every document
 # in spec main exactly as the spec does, and it is the only state that may be
 # tagged.
+CC-2491 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2492 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2493 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2514 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2515 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2516 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2604 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-2606 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+CC-912 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+html-24 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
+syntax-inline-94 # undeclared at spec main 8c9fabf on 2026-12-02; the pinned engine rev f2c716211cd273273514d1deffdf3059260325fd predates it
