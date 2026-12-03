@@ -2,7 +2,7 @@
 
 The `main` branch binds Ruby to the unreleased Carve 0.2 Rust engine. It pins a specific commit of the `carve-lang` crate from `markup-carve/carve-rs`; it does not use a registry engine release.
 
-Building this branch requires Rust 1.88 or newer.
+Building this branch requires Rust 1.89 or newer.
 
 ```ruby
 require "carve"
