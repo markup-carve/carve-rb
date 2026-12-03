@@ -11,10 +11,8 @@ The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carv
 
 ### Breaking
 
-- The binding calls the Carve 0.2 Rust engine through its JSON API. The tree, diagnostic, option and include shapes are the 0.2 ones (#261, #264).
-- Raw HTML is escaped by default; pass `raw_html: true` for trusted source. `safe: false` no longer enables it (#261).
+- The binding calls the Carve 0.2 Rust engine through its JSON API. The tree, diagnostic, option and include shapes are the 0.2 ones. Raw HTML is escaped by default; pass `raw_html: true` for trusted source, since `safe: false` no longer enables it. `Carve.read_stamp`, `needs_review?` and `decision_trace` have no 0.2 counterpart (#261, #264).
 - Ruby 3.2 or newer is required (#295). Building the binding requires Rust 1.89 or newer, matching its engine (#270).
-- `Carve.read_stamp`, `needs_review?` and `decision_trace` have no 0.2 counterpart.
 
 ### Improvements
 
