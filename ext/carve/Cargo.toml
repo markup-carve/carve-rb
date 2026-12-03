@@ -19,6 +19,6 @@ magnus = { version = "0.8", features = ["rb-sys"] }
 rb-sys = "0.9"
 # The unreleased Carve 0.2 engine (carve-lang, library `carve`) is pinned to
 # one Git commit; src/lib.rs names it `::carve` because this crate is also `carve`.
-carve = { git = "https://github.com/markup-carve/carve-rs", rev = "f2c716211cd273273514d1deffdf3059260325fd", package = "carve-lang" }
+carve = { git = "https://github.com/markup-carve/carve-rs", rev = "d943d36d780f58c44a9b21cdd91e616f2e2c978a", package = "carve-lang" }
 
 serde_json = "1"
