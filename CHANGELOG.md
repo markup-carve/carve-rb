@@ -7,16 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-11-27
+## [0.2.0] - 2026-12-04
 
 The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carve-rs, bound through its 0.2 JSON API. Trees, diagnostics, options and includes take the 0.2 shapes; [the migration guide](docs/guide.md) maps the 0.1 calls.
 
 ### Breaking
 
-- The binding calls the Carve 0.2 Rust engine through its JSON API. The tree, diagnostic, option and include shapes are the 0.2 ones (#261, #264).
-- Raw HTML is escaped by default; pass `raw_html: true` for trusted source. `safe: false` no longer enables it (#261).
-- Ruby 3.2 or newer is required (#295). Building the binding requires Rust 1.88 or newer, matching its engine (#270, markup-carve/carve-rs#4444).
-- `Carve.read_stamp`, `needs_review?` and `decision_trace` have no 0.2 counterpart.
+- The binding calls the Carve 0.2 Rust engine through its JSON API. The tree, diagnostic, option and include shapes are the 0.2 ones. Raw HTML is escaped by default; pass `raw_html: true` for trusted source, since `safe: false` no longer enables it. `Carve.read_stamp`, `needs_review?` and `decision_trace` have no 0.2 counterpart (#261, #264).
+- Ruby 3.2 or newer is required (#295). Building the binding requires Rust 1.89 or newer, matching its engine (#270).
 
 ### Improvements
 
@@ -27,8 +25,10 @@ The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carv
 - `to_html(heading_shift:)` shifts every heading level by 0 to 5 (#282).
 - `Carve.select_include_region` returns the line range of a named include region and raises `Carve::IncludeRegionError` for a missing or malformed marker (#296).
 - `Carve.parse` converts the engine tree to Ruby once instead of repeatedly (#262).
+- The include renders take the same core options as the plain entry points, such as `heading_shift:`, and `Carve.lint` takes `upgrade:` for the 0.1 migration notices (#299).
 
 **Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.1.14...v0.2.0
+
 
 ## [0.1.14] - 2026-11-12
 
