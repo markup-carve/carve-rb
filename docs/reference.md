@@ -22,6 +22,6 @@ Carve.call("encodeTree", tree: Carve.call("parse", source: "Text").fetch("tree")
 
 The old `safe: false` spelling does not enable raw HTML. Use `raw_html: true` for trusted source (U-076 and U-077). `Carve.read_stamp`, `needs_review?`, and `decision_trace` are 0.1 utilities with no 0.2 counterpart. The 0.2 upgrade tool handles provenance and source rewriting.
 
-## Installation from this branch
+## Source installation
 
-Build the gem with `bundle exec rake compile`. Cargo fetches the pinned `carve-lang` commit directly from Git, then `bundle exec rake test` runs the Ruby tests. The branch contains no released dependency or version change.
+Build the gem with `bundle exec rake compile`. Cargo fetches the published `carve-lang` 0.2.0 crate, then `bundle exec rake test` runs the Ruby tests. The source gem pins the Rust engine in `ext/carve/Cargo.toml`.

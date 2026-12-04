@@ -17,8 +17,8 @@ crate-type = ["cdylib"]
 # interop handles so this builds cleanly under rb_sys/mkmf for Ruby 3.2.
 magnus = { version = "0.8", features = ["rb-sys"] }
 rb-sys = "0.9"
-# The unreleased Carve 0.2 engine (carve-lang, library `carve`) is pinned to
-# one Git commit; src/lib.rs names it `::carve` because this crate is also `carve`.
-carve = { git = "https://github.com/markup-carve/carve-rs", rev = "9c94a72608331979cb4ffff1c620d5b1db95ab08", package = "carve-lang" }
+# The published Carve 0.2 engine (carve-lang, library `carve`) is pinned to
+# its registry release; src/lib.rs names it `::carve` because this crate is also `carve`.
+carve = { version = "=0.2.0", package = "carve-lang" }
 
 serde_json = "1"

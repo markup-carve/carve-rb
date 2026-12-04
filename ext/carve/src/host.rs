@@ -62,17 +62,11 @@ fn register(
     transform: Option<Box<dyn DocumentTransform>>,
 ) -> Result<(), Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
-    host.register_extension(Extension {
-        declaration: ExtensionDeclaration {
-            name,
-            version,
-            required: false,
-            slots: Vec::new(),
-        },
-        renderers,
-        transform,
-    })
-    .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
+    let mut extension = Extension::new(ExtensionDeclaration::new(name, version));
+    extension.renderers = renderers;
+    extension.transform = transform;
+    host.register_extension(extension)
+        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
 }
 
 /// Each BoxValue roots its callable for the complete synchronous render.
