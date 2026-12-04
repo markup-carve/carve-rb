@@ -1,8 +1,8 @@
 # Carve for Ruby
 
-The `main` branch binds Ruby to the unreleased Carve 0.2 Rust engine. It pins a specific commit of the `carve-lang` crate from `markup-carve/carve-rs`; it does not use a registry engine release.
+Carve for Ruby 0.2.0 binds to the published `carve-lang` 0.2.0 Rust engine.
 
-Building this branch requires Rust 1.89 or newer.
+Building the source gem requires Rust 1.89 or newer.
 
 ```ruby
 require "carve"
@@ -16,9 +16,7 @@ Carve.lint("Text")
 
 Raw HTML is escaped by default. To enable it for trusted source, pass `raw_html: true`; `safe: true` keeps it escaped. URL policy stays with the engine.
 
-The source writer, HTML importer, Markdown, plain-text, and ANSI writers, and native extension host are available on this branch. See [the API reference](docs/reference.md) and [migration guide](docs/guide.md).
-
-This branch is for integration testing. No 0.2 gem has been released.
+The source writer, HTML importer, Markdown, plain-text, and ANSI writers, and native extension host are available. See [the API reference](docs/reference.md) and [migration guide](docs/guide.md).
 
 Ruby callables can render declared extension nodes and transform resolved documents:
 

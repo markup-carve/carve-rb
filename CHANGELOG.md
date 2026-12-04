@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carve-rs, bound through its 0.2 JSON API. Trees, diagnostics, options and includes take the 0.2 shapes; [the migration guide](docs/guide.md) maps the 0.1 calls.
 
 ### Breaking
@@ -24,6 +26,9 @@ The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carv
 - `Carve.select_include_region` returns the line range of a named include region and raises `Carve::IncludeRegionError` for a missing or malformed marker (#296).
 - `Carve.parse` converts the engine tree to Ruby once instead of repeatedly (#262).
 - The include renders take the same core options as the plain entry points, such as `heading_shift:`, and `Carve.lint` takes `upgrade:` for the 0.1 migration notices (#299).
+
+**Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.1.14...v0.2.0
+
 
 ## [0.1.14] - 2026-11-12
 

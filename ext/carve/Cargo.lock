@@ -43,8 +43,9 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "carve-lang"
-version = "0.1.14"
-source = "git+https://github.com/markup-carve/carve-rs?rev=9c94a72608331979cb4ffff1c620d5b1db95ab08#9c94a72608331979cb4ffff1c620d5b1db95ab08"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14f516bdfd07938a5340d08b1ca53624e1307d3489d1dac818f39761502f1eea"
 dependencies = [
  "aho-corasick",
  "bumpalo",
@@ -59,6 +60,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_json",
+ "smallvec",
  "typed-arena",
  "unicode-normalization",
  "zmij",
@@ -66,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "carve-rb"
-version = "0.1.14"
+version = "0.2.0"
 dependencies = [
  "carve-lang",
  "magnus",
@@ -558,6 +560,9 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "string_cache"

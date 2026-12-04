@@ -8,7 +8,7 @@ on:
 
 jobs:
   msrv:
-    name: Build on Rust 1.88
+    name: Build on Rust 1.89
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -28,4 +28,3 @@ jobs:
           workspaces: ext/carve
       - name: Check on the declared MSRV
         run: cargo +1.89.0 check --locked --manifest-path ext/carve/Cargo.toml
-
