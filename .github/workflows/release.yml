@@ -12,8 +12,11 @@ on:
   # Builds and smoke-tests the platform gems without publishing: `verify` and
   # `publish` are skipped on pull requests. Limited to the files that decide
   # what goes into a gem, so ordinary PRs do not pay for the native matrix.
+  # A pull request builds and smoke-tests only the x86_64-linux gem; the
+  # `full-matrix` label, or a dispatch, builds every platform.
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "ext/**"
       - "carve.gemspec"
@@ -47,13 +50,7 @@ jobs:
       matrix:
         # Mirrored in NATIVE_PLATFORMS below; the verify job checks one gem
         # arrived per entry.
-        platform:
-          - x86_64-linux
-          - x86_64-linux-musl
-          - aarch64-linux
-          - x86_64-darwin
-          - arm64-darwin
-          - x64-mingw-ucrt
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-matrix') && '["x86_64-linux"]' || '["x86_64-linux", "x86_64-linux-musl", "aarch64-linux", "x86_64-darwin", "arm64-darwin", "x64-mingw-ucrt"]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -91,15 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: x86_64-linux, os: ubuntu-latest, ruby: "3.2" }
-          - { platform: x86_64-linux, os: ubuntu-latest, ruby: "3.4" }
-          - { platform: x86_64-linux, os: ubuntu-latest, ruby: "4.0" }
-          - { platform: x86_64-linux-musl, os: ubuntu-latest, ruby: "3.4" }
-          - { platform: aarch64-linux, os: ubuntu-24.04-arm, ruby: "3.4" }
-          - { platform: arm64-darwin, os: macos-latest, ruby: "3.4" }
-          - { platform: x86_64-darwin, os: macos-15-intel, ruby: "3.4" }
-          - { platform: x64-mingw-ucrt, os: windows-latest, ruby: "3.4" }
+        include: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-matrix') && '[{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"3.2"},{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"3.4"},{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"4.0"}]' || '[{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"3.2"},{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"3.4"},{"platform":"x86_64-linux","os":"ubuntu-latest","ruby":"4.0"},{"platform":"x86_64-linux-musl","os":"ubuntu-latest","ruby":"3.4"},{"platform":"aarch64-linux","os":"ubuntu-24.04-arm","ruby":"3.4"},{"platform":"arm64-darwin","os":"macos-latest","ruby":"3.4"},{"platform":"x86_64-darwin","os":"macos-15-intel","ruby":"3.4"},{"platform":"x64-mingw-ucrt","os":"windows-latest","ruby":"3.4"}]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -376,7 +365,7 @@ jobs:
       # pushed beside it, so a missing or mis-versioned one must stop here.
       - name: One platform gem per platform, at this version
         env:
-          NATIVE_PLATFORMS: x86_64-linux x86_64-linux-musl aarch64-linux x86_64-darwin arm64-darwin x64-mingw-ucrt
+          NATIVE_PLATFORMS: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-matrix') && 'x86_64-linux' || 'x86_64-linux x86_64-linux-musl aarch64-linux x86_64-darwin arm64-darwin x64-mingw-ucrt' }}
         run: |
           source_gem="$(ls carve-lang-*.gem)"
           version="${source_gem#carve-lang-}"
