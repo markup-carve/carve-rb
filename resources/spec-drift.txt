@@ -57,3 +57,30 @@
 # EMPTY IS THE GOAL STATE. An empty file means this gem renders every document
 # in spec main exactly as the spec does, and it is the only state that may be
 # tagged.
+CC-3024 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3026 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3054 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3055 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3056 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3057 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3058 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3061 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3062 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3066 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3067 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3068 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3078 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3079 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3080 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3081 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3082 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3083 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3084 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3091 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3092 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3093 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3097 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3098 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3101 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3102 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
+CC-3114 # undeclared at spec main e35ce9e on 2026-12-05; the pinned engine carve-lang 0.2.0 predates it
