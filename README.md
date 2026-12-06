@@ -1,5 +1,9 @@
 # Carve for Ruby
 
+[![CI](https://img.shields.io/github/actions/workflow/status/markup-carve/carve-rb/ci.yml?branch=main&label=CI)](https://github.com/markup-carve/carve-rb/actions/workflows/ci.yml)
+[![Gem](https://img.shields.io/gem/v/carve-lang)](https://rubygems.org/gems/carve-lang)
+[![License](https://img.shields.io/github/license/markup-carve/carve-rb)](LICENSE)
+
 Carve for Ruby lets Ruby applications parse, lint, and render Carve documents with the Rust engine. See the [Carve documentation](https://markup-carve.github.io/carve/) for the language.
 
 ## Install
