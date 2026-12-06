@@ -26,7 +26,3 @@ Carve.lint("Text")
 - [Ruby API reference](docs/reference.md)
 - [Migration guide](docs/guide.md)
 - [Documentation index](docs/README.md)
-
-## License
-
-[MIT](LICENSE).
