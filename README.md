@@ -12,7 +12,7 @@ Carve for Ruby lets Ruby applications parse, lint, and render Carve documents wi
 gem install carve-lang
 ```
 
-Requires Ruby 3.2 or newer. Building from source requires Rust 1.89 or newer. The gem uses the published `carve-lang` 0.2.0 Rust engine.
+Requires Ruby 3.2 or newer. Building from source requires Rust 1.89 or newer. The gem builds on the Carve 0.2.1 Rust engine pinned in `ext/carve/Cargo.toml`.
 
 ## Usage
 

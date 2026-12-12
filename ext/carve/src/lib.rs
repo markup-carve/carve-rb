@@ -60,7 +60,11 @@ fn g_call_json(request: String) -> Result<String, Error> {
 // The default parse response is already a JSON tree. Returning it directly
 // avoids the public JSON boundary's Tree::read and re-encoding passes.
 fn g_parse_json(source: String) -> Result<String, Error> {
-    guard(|| ::carve::tree_json(&source, &::carve::Options::default()))
+    guard(|| {
+        ::carve::api::parse(source.as_str(), &::carve::api::ParseOptions::default())
+            .map(|tree| ::carve::api::encode_tree(&tree))
+    })?
+    .map_err(|error| Error::new(magnus::exception::arg_error(), error.to_string()))
 }
 
 // `[start, end]` content lines, or the engine's reason when the region is invalid.
@@ -70,10 +74,14 @@ fn g_select_include_region(
     name: String,
     code: bool,
 ) -> Result<Value, Error> {
-    let region = guard(|| ::carve::include::region_lines(&source, &name, code))?;
+    let region = guard(|| {
+        let mut options = ::carve::api::RegionOptions::default();
+        options.code = code;
+        ::carve::api::include_region(&source, &name, &options)
+    })?;
     Ok(match region {
-        Ok((start, end)) => ruby.ary_from_vec(vec![start, end]).as_value(),
-        Err(reason) => ruby.str_new(reason).as_value(),
+        Ok(region) => ruby.ary_from_vec(vec![region.start, region.end]).as_value(),
+        Err(reason) => ruby.str_new(reason.reason()).as_value(),
     })
 }
 

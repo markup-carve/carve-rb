@@ -6,7 +6,7 @@ require_relative "../lib/carve"
 
 class NativeHostTest < Minitest::Test
   def note_tree
-    { "type" => "document", "astVersion" => "2.0",
+    { "type" => "document", "astVersion" => "3.0",
       "extensions" => [{ "name" => "ex.note", "version" => "1", "required" => false, "slots" => [] }],
       "children" => [{ "type" => "block_extension", "name" => "ex.note", "version" => "1",
                        "children" => [], "fallback" => [{ "type" => "paragraph", "children" => [
@@ -53,6 +53,138 @@ class NativeHostTest < Minitest::Test
     result = Carve.render_with_host("", tree: note_tree,
                                     renderers: { "ex.note" => ->(_node) { 42 } })
     assert_equal "extension-renderer-failed", result.fetch("diagnostics").first.fetch("code")
+  end
+
+  def test_inline_extension_renderer_receives_its_node
+    node = { "type" => "inline_extension", "name" => "ex.inline", "version" => "1",
+             "children" => [], "fallback" => [{ "type" => "text", "value" => "fallback" }] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.inline", "version" => "1", "required" => false, "slots" => [] }],
+             "children" => [{ "type" => "paragraph", "children" => [node] }] }
+    result = Carve.render_with_host("", tree: tree,
+                                    renderers: { "ex.inline" => ->(item) { "<b>#{item.fetch('name')}</b>" } })
+    assert_equal "<p><b>ex.inline</b></p>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_slotted_extension_renderer_receives_declared_slots
+    title = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "Title" }] }
+    node = { "type" => "block_extension", "name" => "ex.slots", "version" => "1",
+             "children" => [], "fallback" => [title], "slots" => { "title" => [title] } }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.slots", "version" => "1", "required" => false,
+                                "slots" => ["title"] }], "children" => [node] }
+    renderer = ->(item) { "<b>#{item.fetch('slots').fetch('title').first.fetch('children').first.fetch('value')}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.slots" => renderer })
+    assert_equal "<b>Title</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_renderer_keeps_document_resources
+    node = { "type" => "block_extension", "name" => "ex.resource", "version" => "1",
+             "children" => [], "fallback" => [{ "type" => "paragraph", "children" => [
+               { "type" => "text", "value" => "fallback" }] }], "resourceIds" => ["asset"] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.resource", "version" => "1", "required" => false, "slots" => [] }],
+             "resources" => [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }],
+             "children" => [node] }
+    renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}</b>" }
+    envelope = { "astVersion" => "3.0", "extensions" => tree.fetch("extensions"),
+                 "document" => tree.reject { |key, _| key == "extensions" } }
+    [tree, envelope].each do |input|
+      result = Carve.render_with_host("", tree: input, renderers: { "ex.resource" => renderer })
+      assert_equal "<b>asset</b>", result.fetch("html")
+      assert_empty result.fetch("diagnostics")
+    end
+  end
+
+  def test_renderer_keeps_table_header_references_outside_its_node
+    text = { "type" => "text", "value" => "x" }
+    content = [{ "type" => "cell_paragraph", "children" => [text] }]
+    header = { "type" => "table_cell", "header" => true, "attrs" => { "id" => "h" }, "children" => content }
+    reference = { "type" => "table_cell", "header" => false, "headerIds" => ["h"], "children" => content }
+    header_table = { "type" => "table", "columns" => [], "children" => [
+      { "type" => "table_head", "children" => [{ "type" => "table_row", "children" => [header] }] }
+    ] }
+    referenced_table = { "type" => "table", "columns" => [], "children" => [
+      { "type" => "table_body", "children" => [{ "type" => "table_row", "children" => [reference] }] }
+    ] }
+    extension = { "type" => "block_extension", "name" => "ex.table", "version" => "1",
+                  "children" => [referenced_table], "fallback" => [] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.table", "version" => "1", "required" => false, "slots" => [] }],
+             "children" => [header_table, extension] }
+    renderer = lambda do |node|
+      cell = node.fetch("children").first.fetch("children").first.fetch("children").first.fetch("children").first
+      "<b>#{cell.fetch('headerIds').first}</b>"
+    end
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.table" => renderer })
+    assert result.fetch("html").end_with?("<b>h</b>")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_new_render_options_reach_native_host
+    transform = ->(tree) { tree }
+    assert_equal Carve.to_html("# Hi", id_prefix: "x-", xref_display: true),
+                 Carve.to_html("# Hi", id_prefix: "x-", xref_display: true, transforms: [transform])
+  end
+
+  def test_renderer_keeps_nested_extension_declarations
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    inner = { "type" => "block_extension", "name" => "ex.inner", "version" => "1",
+              "children" => [], "fallback" => [fallback] }
+    outer = { "type" => "block_extension", "name" => "ex.outer", "version" => "1",
+              "children" => [inner], "fallback" => [fallback] }
+    declarations = %w[ex.outer ex.inner].map do |name|
+      { "name" => name, "version" => "1", "required" => false, "slots" => [] }
+    end
+    tree = { "type" => "document", "astVersion" => "3.0", "extensions" => declarations,
+             "children" => [outer] }
+    renderer = ->(item) { "<b>#{item.fetch('children').first.fetch('name')}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.outer" => renderer })
+    assert_equal "<b>ex.inner</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_renderer_uses_metadata_from_transformed_tree
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    transform = lambda do |tree|
+      tree["extensions"] = [{ "name" => "ex.dynamic", "version" => "1", "required" => false,
+                              "slots" => ["title"] }]
+      tree["resources"] = [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }]
+      tree["children"] = [{ "type" => "block_extension", "name" => "ex.dynamic", "version" => "1",
+                            "children" => [], "fallback" => [fallback], "slots" => { "title" => [fallback] },
+                            "resourceIds" => ["asset"] }]
+      tree
+    end
+    renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}:#{item.fetch('slots').fetch('title').first.fetch('type')}</b>" }
+    result = Carve.render_with_host("hello", renderers: { "ex.dynamic" => renderer }, transforms: [transform])
+    assert_equal "<b>asset:paragraph</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_rejected_transform_keeps_renderer_context
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    node = { "type" => "block_extension", "name" => "ex.resource", "version" => "1",
+             "children" => [], "fallback" => [fallback], "resourceIds" => ["asset"] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.resource", "version" => "1", "required" => false, "slots" => [] }],
+             "resources" => [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }],
+             "children" => [node] }
+    transform = lambda do |view|
+      view.delete("resources")
+      view.fetch("children").first.delete("resourceIds")
+      2.times do
+        view.fetch("children") << { "type" => "paragraph", "attrs" => { "id" => "dup" },
+                                    "children" => [{ "type" => "text", "value" => "dup" }] }
+      end
+      view
+    end
+    renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.resource" => renderer },
+                                    transforms: [transform])
+    assert_equal "<b>asset</b>", result.fetch("html")
+    assert_equal "extension-transform-failed", result.fetch("diagnostics").first.fetch("code")
   end
 
   def test_code_fence_can_take_a_host_renderer_through_a_transform

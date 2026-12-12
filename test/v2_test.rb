@@ -10,6 +10,17 @@ class CarveV2Test < Minitest::Test
     assert_equal Carve.to_html("Hi"), Carve.call("render", source: "Hi").fetch("html")
   end
 
+  def test_021_arrow_spellings_and_long_arrow_kinds
+    assert_equal "<p>&lt;=&gt; ⇔</p>", Carve.to_html("<=> <==>")
+    source = "---> <--- <---> ===> <=== <===>"
+    assert_equal "<p>⟶ ⟵ ⟷ ⟹ ⟸ ⟺</p>", Carve.to_html(source)
+    nodes = Carve.parse(source).fetch(:children).first.fetch(:children)
+    assert_equal %w[
+      long_rightwards_arrow long_leftwards_arrow long_left_right_arrow
+      long_rightwards_double_arrow long_leftwards_double_arrow long_left_right_double_arrow
+    ], nodes.select { |node| node[:type] == "smart_punctuation" }.map { |node| node[:kind] }
+  end
+
   def test_raw_html_defaults_to_escaped_u_076
     source = "```=html\n<b>trusted</b>\n```\n"
     refute_includes Carve.to_html(source), "<b>trusted</b>"

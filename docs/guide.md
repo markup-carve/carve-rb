@@ -1,6 +1,6 @@
 # Moving a Ruby host to Carve 0.2
 
-Install the `carve-lang` gem. Source installs compile the native extension against the published Rust `carve-lang` 0.2.0 crate.
+Install the `carve-lang` gem. Source installs compile the native extension against the Rust engine pinned in `ext/carve/Cargo.toml`.
 
 Use `Carve.to_html` for HTML and `Carve.parse` for a 0.2 tree. The tree schema and diagnostic fields changed; consumers should use the fields in the 0.2 tooling specification, not 0.1 node names. `Carve.call` exposes `parse`, `parseWithDiagnostics`, `render`, `renderWithDiagnostics`, `lint`, `encodeTree`, `decodeTree`, and `includeDependencies` directly.
 
