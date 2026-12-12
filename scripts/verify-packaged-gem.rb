@@ -148,11 +148,17 @@ class PackagedGemTest < Minitest::Test
     total = renders.length + lints.length
     failures = render_failures + lint_failures
     # carve#8122 corrected CC-3444 on spec main after the 0.2.1 tag.
-    # Hold exactly this tagged-case mismatch and fail when it no longer differs.
-    held = failures.select { |id, _| id == "CC-3444" }
-    assert_equal [["CC-3444", "lint: diagnostics are not in the stated order"]], held,
-                 "remove the CC-3444 hold when the corrected spec case is pinned"
-    failures -= held
+    # The published engine only needs a hold when the pinned case still says
+    # include-not-found; the corrected case stays fully enforced.
+    old_case = lints.find { |row| row["id"] == "CC-3444" }
+    old_expected = Array(old_case&.dig("expected", "diagnostics"))
+                   .any? { |entry| entry["code"] == "include-not-found" }
+    if old_expected
+      held = failures.select { |id, _| id == "CC-3444" }
+      assert_equal [["CC-3444", "lint: diagnostics are not in the stated order"]], held,
+                   "remove the CC-3444 hold when the corrected spec case is pinned"
+      failures -= held
+    end
     mismatches = failures.map(&:first).uniq
 
     # PRINTED, one line per case, BEFORE the assertion. The assertion message
