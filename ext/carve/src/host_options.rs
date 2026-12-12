@@ -1,6 +1,6 @@
 //! Render options for native callbacks, using the public Rust engine options.
 use ::carve::api::{self, HeadingIds, Mode, Profile, SoftBreak, UrlPolicy};
-use ::carve::options::{CodeBlockRenderer, Social};
+use ::carve::api::{CodeBlockRenderer, Social};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -132,7 +132,7 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
                 let allow_absolute = includes
                     .get("allowAbsolute")
                     .map_or(Ok(true), |v| flag("includes.allowAbsolute", v))?;
-                let resolver = ::carve::include::fs::resolver_with(Path::new(root), allow_absolute)
+                let resolver = ::carve::api::fs::resolver_with(Path::new(root), allow_absolute)
                     .map_err(|e| format!("include root: {e:?}"))?;
                 let mut resolved = api::Includes::new(resolver);
                 for (name, value) in includes {

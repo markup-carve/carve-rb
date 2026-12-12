@@ -71,9 +71,9 @@ fn g_select_include_region(
     code: bool,
 ) -> Result<Value, Error> {
     let region = guard(|| {
-        let mut options = ::carve::include::RegionOptions::default();
+        let mut options = ::carve::api::RegionOptions::default();
         options.code = code;
-        ::carve::include::include_region(&source, &name, &options)
+        ::carve::api::include_region(&source, &name, &options)
     })?;
     Ok(match region {
         Ok(region) => ruby.ary_from_vec(vec![region.start, region.end]).as_value(),
