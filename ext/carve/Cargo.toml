@@ -19,6 +19,6 @@ magnus = { version = "0.8", features = ["rb-sys"] }
 rb-sys = "0.9"
 # Pin the Carve 0.2.1 engine commit until its crate is published.
 # src/lib.rs names it `::carve` because this crate is also `carve`.
-carve = { git = "https://github.com/markup-carve/carve-rs.git", rev = "6eefecd658b323562a6bc4e2a304c9e188597ba4", package = "carve-lang" }
+carve = { version = "=0.2.1", package = "carve-lang" }
 
 serde_json = "1"
