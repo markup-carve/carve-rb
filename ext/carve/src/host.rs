@@ -9,8 +9,7 @@ use magnus::{
     Error, RArray, Ruby, Value,
 };
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
 
 fn host_error(message: impl ToString) -> api::Error {
     api::Error::option("host", message.to_string())
@@ -31,269 +30,13 @@ fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
 
 struct RubyRenderer {
     callback: Opaque<Value>,
-    declaration: ExtensionDeclaration,
-    context: Arc<Mutex<CallbackContext>>,
-}
-
-#[derive(Default)]
-struct CallbackContext {
-    snapshots: Vec<CallbackMetadata>,
-}
-
-struct CallbackMetadata {
-    declarations: BTreeMap<(String, String), ExtensionDeclaration>,
-    resources: BTreeMap<String, api::ast::Resource>,
-}
-
-impl CallbackMetadata {
-    fn new(document: &api::ast::Document) -> Self {
-        Self {
-            declarations: document
-                .extensions
-                .iter()
-                .flatten()
-                .map(|item| ((item.name.clone(), item.version.clone()), item.clone()))
-                .collect(),
-            resources: document
-                .resources
-                .iter()
-                .flatten()
-                .map(|item| (item.id.clone(), item.clone()))
-                .collect(),
-        }
-    }
-}
-
-#[derive(Default)]
-struct NodeRefs {
-    extensions: BTreeSet<(String, String)>,
-    resources: BTreeSet<String>,
-    headers: BTreeSet<String>,
-    local_headers: BTreeSet<String>,
-}
-
-impl NodeRefs {
-    fn collect(&mut self, node: &mut api::ast::Node) {
-        use api::ast::{Node, SlotMut};
-        match node {
-            Node::BlockExtension(item) => {
-                self.extensions
-                    .insert((item.name.to_string(), item.version.to_string()));
-                self.resources
-                    .extend(item.resource_ids.iter().flatten().cloned());
-            }
-            Node::InlineExtension(item) => {
-                self.extensions.insert((
-                    item.name.to_string(),
-                    item.version.as_deref().unwrap_or("1").to_string(),
-                ));
-                self.resources
-                    .extend(item.resource_ids.iter().flatten().cloned());
-            }
-            Node::Image(item) => {
-                self.resources
-                    .extend(item.resource_id.iter().map(ToString::to_string));
-            }
-            Node::TableCell(item) => {
-                self.headers
-                    .extend(item.header_ids.iter().flatten().cloned());
-                if item.header {
-                    self.local_headers
-                        .extend(item.attrs.as_ref().and_then(|attrs| attrs.id.clone()));
-                }
-            }
-            _ => {}
-        }
-        node.for_each_slot_mut(&mut |slot| match slot {
-            SlotMut::List(children) => {
-                for child in children.as_mut_slice() {
-                    self.collect(child);
-                }
-            }
-            SlotMut::One(child) => self.collect(child),
-            SlotMut::Json(value, _) => self.collect_json(value),
-            SlotMut::Metadata(meta) => {
-                if let Ok(value) = serde_json::to_value(meta) {
-                    self.collect_json(&value);
-                }
-            }
-            SlotMut::Locator(locator) => {
-                for child in locator.children.as_mut_slice() {
-                    self.collect(child);
-                }
-            }
-            _ => {}
-        });
-    }
-
-    fn collect_json(&mut self, value: &Json) {
-        match value {
-            Json::Array(items) => items.iter().for_each(|item| self.collect_json(item)),
-            Json::Object(map) => {
-                if matches!(
-                    map.get("type").and_then(Json::as_str),
-                    Some("block_extension" | "inline_extension")
-                ) {
-                    if let (Some(name), Some(version)) = (
-                        map.get("name").and_then(Json::as_str),
-                        map.get("version").and_then(Json::as_str),
-                    ) {
-                        self.extensions.insert((name.into(), version.into()));
-                    }
-                }
-                if let Some(id) = map.get("resourceId").and_then(Json::as_str) {
-                    self.resources.insert(id.into());
-                }
-                self.resources.extend(
-                    map.get("resourceIds")
-                        .and_then(Json::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Json::as_str)
-                        .map(str::to_string),
-                );
-                self.headers.extend(
-                    map.get("headerIds")
-                        .and_then(Json::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Json::as_str)
-                        .map(str::to_string),
-                );
-                if map.get("type").and_then(Json::as_str) == Some("table_cell")
-                    && map.get("header").and_then(Json::as_bool) == Some(true)
-                {
-                    if let Some(id) = map
-                        .get("attrs")
-                        .and_then(|attrs| attrs.get("id"))
-                        .and_then(Json::as_str)
-                    {
-                        self.local_headers.insert(id.into());
-                    }
-                }
-                map.values().for_each(|item| self.collect_json(item));
-            }
-            _ => {}
-        }
-    }
-}
-
-impl CallbackContext {
-    fn node_json(
-        &self,
-        node: &api::ast::Node,
-        fallback: &ExtensionDeclaration,
-    ) -> Result<Json, api::Error> {
-        let mut last_error = None;
-        for metadata in self.snapshots.iter().rev() {
-            match renderer_node_json(node, fallback, metadata) {
-                Ok(value) => return Ok(value),
-                Err(error) => last_error = Some(error),
-            }
-        }
-        Err(last_error.unwrap_or_else(|| host_error("no callback metadata")))
-    }
-}
-fn renderer_node_json(
-    node: &api::ast::Node,
-    fallback: &ExtensionDeclaration,
-    metadata: &CallbackMetadata,
-) -> Result<Json, api::Error> {
-    let mut document = api::ast::Document::default();
-    document.ast_version = "3.0".into();
-    let mut owned = node.clone();
-    let mut refs = NodeRefs::default();
-    refs.collect(&mut owned);
-    refs.extensions
-        .insert((fallback.name.clone(), fallback.version.clone()));
-    let declarations: Vec<_> = refs
-        .extensions
-        .iter()
-        .map(|key| {
-            metadata.declarations.get(key).cloned().unwrap_or_else(|| {
-                if key == &(fallback.name.clone(), fallback.version.clone()) {
-                    fallback.clone()
-                } else {
-                    ExtensionDeclaration::new(&key.0, &key.1)
-                }
-            })
-        })
-        .collect();
-    document.extensions = Some(declarations.clone());
-    document.resources = Some(
-        refs.resources
-            .iter()
-            .filter_map(|id| metadata.resources.get(id).cloned())
-            .collect(),
-    );
-    let inline = matches!(node, api::ast::Node::InlineExtension(_));
-    if inline {
-        let mut paragraph = api::ast::Paragraph::default();
-        paragraph.children.push(owned);
-        document
-            .children
-            .push(api::ast::Node::Paragraph(Box::new(paragraph)));
-    } else {
-        document.children.push(owned);
-    }
-    add_external_headers(&mut document, &refs);
-    let mut read = TreeReadOptions::default();
-    read.extensions = &declarations;
-    let tree = Tree::try_from_document(&document, &read)?;
-    let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
-    let child = encoded["children"]
-        .get(0)
-        .ok_or_else(|| host_error("missing renderer node"))?;
-    let value = if inline {
-        child["children"]
-            .get(0)
-            .ok_or_else(|| host_error("missing inline renderer node"))?
-    } else {
-        child
-    };
-    Ok(value.clone())
-}
-
-fn add_external_headers(document: &mut api::ast::Document, refs: &NodeRefs) {
-    let missing: Vec<_> = refs.headers.difference(&refs.local_headers).collect();
-    if missing.is_empty() {
-        return;
-    }
-    let mut row = api::ast::TableRow::default();
-    for id in missing {
-        let mut cell = api::ast::TableCell::default();
-        cell.header = true;
-        let mut attrs = api::ast::Attrs::default();
-        attrs.id = Some(id.clone());
-        cell.attrs = Some(Box::new(attrs));
-        let mut paragraph = api::ast::CellParagraph::default();
-        let mut text = api::ast::Text::default();
-        text.value = "header".into();
-        paragraph
-            .children
-            .push(api::ast::Node::Text(Box::new(text)));
-        cell.children
-            .push(api::ast::Node::CellParagraph(Box::new(paragraph)));
-        row.children.push(api::ast::Node::TableCell(Box::new(cell)));
-    }
-    let mut head = api::ast::TableHead::default();
-    head.children.push(api::ast::Node::TableRow(Box::new(row)));
-    let mut table = api::ast::Table::default();
-    table
-        .children
-        .push(api::ast::Node::TableHead(Box::new(head)));
-    document
-        .children
-        .push(api::ast::Node::Table(Box::new(table)));
 }
 
 impl Renderer for RubyRenderer {
     fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
-        let context = self.context.lock().map_err(host_error)?;
-        let value = context.node_json(node, &self.declaration)?;
-        drop(context);
+        let value = serde_json::to_value(node).map_err(host_error)?;
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
         Ok(Output::raw(html))
@@ -302,7 +45,6 @@ impl Renderer for RubyRenderer {
 
 struct RubyTransform {
     callback: Opaque<Value>,
-    context: Arc<Mutex<CallbackContext>>,
 }
 impl DocumentTransform for RubyTransform {
     fn transform(&self, view: Tree) -> Result<Tree, api::Error> {
@@ -313,10 +55,6 @@ impl DocumentTransform for RubyTransform {
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
         let tree = api::decode_tree(&next.to_string(), &TreeReadOptions::default())?;
-        let mut context = self.context.lock().map_err(host_error)?;
-        context
-            .snapshots
-            .push(CallbackMetadata::new(tree.document()));
         Ok(tree)
     }
 }
@@ -344,7 +82,6 @@ struct HostCallbacks {
     roots: Vec<BoxValue<Value>>,
     transform_count: usize,
     declared: BTreeMap<(String, String), ExtensionDeclaration>,
-    context: Arc<Mutex<CallbackContext>>,
 }
 
 impl HostCallbacks {
@@ -382,26 +119,11 @@ impl HostCallbacks {
             .into_iter()
             .map(|item| ((item.name.clone(), item.version.clone()), item))
             .collect();
-        let resources = document
-            .as_ref()
-            .and_then(|value| value.get("resources").cloned())
-            .and_then(|value| serde_json::from_value::<Vec<api::ast::Resource>>(value).ok());
-        let context = Arc::new(Mutex::new(CallbackContext {
-            snapshots: vec![CallbackMetadata {
-                declarations: declared.clone(),
-                resources: resources
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|item| (item.id.clone(), item))
-                    .collect(),
-            }],
-        }));
         Ok(Self {
             renderer_names,
             roots,
             transform_count,
             declared,
-            context,
         })
     }
 
@@ -435,14 +157,7 @@ impl HostCallbacks {
             grouped
                 .entry((name.to_string(), version.to_string()))
                 .or_default()
-                .push((
-                    selected,
-                    RubyRenderer {
-                        callback,
-                        declaration: self.declaration(name, version),
-                        context: Arc::clone(&self.context),
-                    },
-                ));
+                .push((selected, RubyRenderer { callback }));
         }
         for ((name, version), renderers) in grouped {
             register(host, self.declaration(&name, &version), renderers, None)?;
@@ -458,10 +173,7 @@ impl HostCallbacks {
                 host,
                 ExtensionDeclaration::new(format!("host.transform.{i}"), "1"),
                 Vec::new(),
-                Some(RubyTransform {
-                    callback,
-                    context: Arc::clone(&self.context),
-                }),
+                Some(RubyTransform { callback }),
             )?;
         }
         Ok(())
