@@ -33,6 +33,13 @@ struct RubyRenderer {
     callback: Opaque<Value>,
     declaration: ExtensionDeclaration,
     context: Arc<Mutex<CallbackContext>>,
+    cache: Mutex<Option<CachedNode>>,
+}
+
+struct CachedNode {
+    snapshot_count: usize,
+    node: api::ast::Node,
+    json: Json,
 }
 
 #[derive(Default)]
@@ -292,7 +299,23 @@ impl Renderer for RubyRenderer {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
         let context = self.context.lock().map_err(host_error)?;
-        let value = context.node_json(node, &self.declaration)?;
+        let mut cache = self.cache.lock().map_err(host_error)?;
+        let snapshot_count = context.snapshots.len();
+        let value = match cache.as_ref() {
+            Some(entry) if entry.snapshot_count == snapshot_count && entry.node == *node => {
+                entry.json.clone()
+            }
+            _ => {
+                let json = context.node_json(node, &self.declaration)?;
+                *cache = Some(CachedNode {
+                    snapshot_count,
+                    node: node.clone(),
+                    json: json.clone(),
+                });
+                json
+            }
+        };
+        drop(cache);
         drop(context);
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
@@ -441,6 +464,7 @@ impl HostCallbacks {
                         callback,
                         declaration: self.declaration(name, version),
                         context: Arc::clone(&self.context),
+                        cache: Mutex::new(None),
                     },
                 ));
         }

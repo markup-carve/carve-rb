@@ -19,6 +19,7 @@ The Ruby binding builds on the Carve 0.2.1 engine. Its Ruby entry points keep th
 
 - HTML and Djot imports preserve more list, table, caption, reference, and inline content. Writer and formatter escape placement follows the engine's Stage B rules.
 - The binding follows the engine's typed host renderer and option APIs while keeping Ruby callback entry points available.
+- Repeated equal extension nodes reuse validated callback data, reducing the cost of Ruby renderer callbacks (#314).
 
 ### Improvements
 
