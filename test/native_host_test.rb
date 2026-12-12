@@ -55,6 +55,31 @@ class NativeHostTest < Minitest::Test
     assert_equal "extension-renderer-failed", result.fetch("diagnostics").first.fetch("code")
   end
 
+  def test_inline_extension_renderer_receives_its_node
+    node = { "type" => "inline_extension", "name" => "ex.inline", "version" => "1",
+             "children" => [], "fallback" => [{ "type" => "text", "value" => "fallback" }] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.inline", "version" => "1", "required" => false, "slots" => [] }],
+             "children" => [{ "type" => "paragraph", "children" => [node] }] }
+    result = Carve.render_with_host("", tree: tree,
+                                    renderers: { "ex.inline" => ->(item) { "<b>#{item.fetch('name')}</b>" } })
+    assert_equal "<p><b>ex.inline</b></p>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_slotted_extension_renderer_receives_declared_slots
+    title = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "Title" }] }
+    node = { "type" => "block_extension", "name" => "ex.slots", "version" => "1",
+             "children" => [], "fallback" => [title], "slots" => { "title" => [title] } }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.slots", "version" => "1", "required" => false,
+                                "slots" => ["title"] }], "children" => [node] }
+    renderer = ->(item) { "<b>#{item.fetch('slots').fetch('title').first.fetch('children').first.fetch('value')}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.slots" => renderer })
+    assert_equal "<b>Title</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
   def test_code_fence_can_take_a_host_renderer_through_a_transform
     source = "```mermaid\ngraph TD;\n```"
     claim = lambda do |tree|

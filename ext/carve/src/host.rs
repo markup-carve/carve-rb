@@ -32,22 +32,46 @@ struct RubyRenderer {
     callback: Opaque<Value>,
     declaration: ExtensionDeclaration,
 }
+fn renderer_node_json(
+    node: &api::ast::Node,
+    declaration: &ExtensionDeclaration,
+) -> Result<Json, api::Error> {
+    let mut document = api::ast::Document::default();
+    document.ast_version = "3.0".into();
+    document.extensions = Some(vec![declaration.clone()]);
+    let inline = matches!(node, api::ast::Node::InlineExtension(_));
+    if inline {
+        let mut paragraph = api::ast::Paragraph::default();
+        paragraph.children.push(node.clone());
+        document
+            .children
+            .push(api::ast::Node::Paragraph(Box::new(paragraph)));
+    } else {
+        document.children.push(node.clone());
+    }
+    let mut read = TreeReadOptions::default();
+    read.extensions = std::slice::from_ref(declaration);
+    let tree = Tree::try_from_document(&document, &read)?;
+    let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
+    let child = encoded["children"]
+        .get(0)
+        .ok_or_else(|| host_error("missing renderer node"))?;
+    let value = if inline {
+        child["children"]
+            .get(0)
+            .ok_or_else(|| host_error("missing inline renderer node"))?
+    } else {
+        child
+    };
+    Ok(value.clone())
+}
+
 impl Renderer for RubyRenderer {
     fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
-        let mut document = api::ast::Document::default();
-        document.ast_version = "3.0".into();
-        document.extensions = Some(vec![self.declaration.clone()]);
-        document.children.push(node.clone());
-        let mut read = TreeReadOptions::default();
-        read.extensions = std::slice::from_ref(&self.declaration);
-        let tree = Tree::try_from_document(&document, &read).map_err(host_error)?;
-        let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
-        let value = encoded["children"]
-            .get(0)
-            .ok_or_else(|| host_error("missing renderer node"))?;
-        let arg = json_to_ruby(&ruby, value).map_err(host_error)?;
+        let value = renderer_node_json(node, &self.declaration)?;
+        let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
         Ok(Output::raw(html))
     }
@@ -68,14 +92,12 @@ impl DocumentTransform for RubyTransform {
 
 fn register(
     host: &mut api::Carve,
-    name: String,
-    version: String,
+    declaration: ExtensionDeclaration,
     renderers: Vec<(Channel, RubyRenderer)>,
     transform: Option<RubyTransform>,
 ) -> Result<(), Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
-    let mut extension =
-        Extension::new(ExtensionDeclaration::new(name, version)).with_trusted_raw(true);
+    let mut extension = Extension::new(declaration).with_trusted_raw(true);
     for (channel, renderer) in renderers {
         extension = extension.with_renderer(channel, renderer);
     }
@@ -84,6 +106,131 @@ fn register(
     }
     host.register_extension(extension)
         .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
+}
+
+struct HostCallbacks {
+    renderer_names: Vec<String>,
+    roots: Vec<BoxValue<Value>>,
+    transform_count: usize,
+    declared: BTreeMap<(String, String), ExtensionDeclaration>,
+}
+
+impl HostCallbacks {
+    fn new(
+        tree_json: Option<&str>,
+        renderer_names: RArray,
+        renderer_callbacks: RArray,
+        transform_callbacks: RArray,
+    ) -> Result<Self, Error> {
+        let renderer_names = renderer_names.to_vec()?;
+        let renderers: Vec<Value> = (0..renderer_callbacks.len())
+            .map(|i| renderer_callbacks.entry(i as isize))
+            .collect::<Result<_, _>>()?;
+        let transforms: Vec<Value> = (0..transform_callbacks.len())
+            .map(|i| transform_callbacks.entry(i as isize))
+            .collect::<Result<_, _>>()?;
+        let transform_count = transforms.len();
+        let roots = renderers
+            .into_iter()
+            .chain(transforms)
+            .map(BoxValue::new)
+            .collect();
+        let declared = tree_json
+            .and_then(|text| serde_json::from_str::<Json>(text).ok())
+            .and_then(|value| value.get("extensions").cloned())
+            .and_then(|value| serde_json::from_value::<Vec<ExtensionDeclaration>>(value).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| ((item.name.clone(), item.version.clone()), item))
+            .collect();
+        Ok(Self {
+            renderer_names,
+            roots,
+            transform_count,
+            declared,
+        })
+    }
+
+    fn declaration(&self, name: &str, version: &str) -> ExtensionDeclaration {
+        self.declared
+            .get(&(name.to_string(), version.to_string()))
+            .cloned()
+            .unwrap_or_else(|| ExtensionDeclaration::new(name, version))
+    }
+
+    fn register_renderers(&self, host: &mut api::Carve, ruby: &Ruby) -> Result<(), Error> {
+        let mut grouped: BTreeMap<(String, String), Vec<(Channel, RubyRenderer)>> = BTreeMap::new();
+        for (i, descriptor) in self.renderer_names.iter().enumerate() {
+            let (name_version, channel) = descriptor.rsplit_once('\u{1f}').ok_or_else(|| {
+                Error::new(ruby.exception_arg_error(), "invalid renderer descriptor")
+            })?;
+            let (name, version) = name_version.rsplit_once('\u{1f}').ok_or_else(|| {
+                Error::new(ruby.exception_arg_error(), "invalid renderer descriptor")
+            })?;
+            let selected = match channel {
+                "interactive" => Channel::Interactive,
+                "static" => Channel::BuildTime,
+                _ => {
+                    return Err(Error::new(
+                        ruby.exception_arg_error(),
+                        "invalid renderer channel",
+                    ))
+                }
+            };
+            let callback = Opaque::from(*self.roots[i].as_ref());
+            grouped
+                .entry((name.to_string(), version.to_string()))
+                .or_default()
+                .push((
+                    selected,
+                    RubyRenderer {
+                        callback,
+                        declaration: self.declaration(name, version),
+                    },
+                ));
+        }
+        for ((name, version), renderers) in grouped {
+            register(host, self.declaration(&name, &version), renderers, None)?;
+        }
+        Ok(())
+    }
+
+    fn register_transforms(&self, host: &mut api::Carve) -> Result<(), Error> {
+        let offset = self.roots.len() - self.transform_count;
+        for i in 0..self.transform_count {
+            let callback = Opaque::from(*self.roots[offset + i].as_ref());
+            register(
+                host,
+                ExtensionDeclaration::new(format!("host.transform.{i}"), "1"),
+                Vec::new(),
+                Some(RubyTransform(callback)),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn enable_standard_extensions(
+    host: &mut api::Carve,
+    options: &Json,
+    ruby: &Ruby,
+) -> Result<(), Error> {
+    if let Some(extensions) = options.get("extensions").and_then(Json::as_array) {
+        for name in extensions.iter().filter_map(Json::as_str) {
+            let selected = options
+                .get("renderers")
+                .and_then(Json::as_object)
+                .and_then(|map| map.get(name))
+                .and_then(Json::as_str)
+                == Some("standard");
+            let standard = name
+                .parse::<StandardExtension>()
+                .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+            host.enable_standard(standard, selected)
+                .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Each BoxValue roots its callable for the complete synchronous render.
@@ -96,84 +243,21 @@ pub(super) fn render_host(
     renderer_callbacks: RArray,
     transform_callbacks: RArray,
 ) -> Result<String, Error> {
-    let renderer_names: Vec<String> = renderer_names.to_vec()?;
-    let renderer_callbacks: Vec<Value> = (0..renderer_callbacks.len())
-        .map(|i| renderer_callbacks.entry(i as isize))
-        .collect::<Result<_, _>>()?;
-    let transform_callbacks: Vec<Value> = (0..transform_callbacks.len())
-        .map(|i| transform_callbacks.entry(i as isize))
-        .collect::<Result<_, _>>()?;
     let ruby = unsafe { Ruby::get_unchecked() };
-    let roots: Vec<BoxValue<Value>> = renderer_callbacks
-        .into_iter()
-        .chain(transform_callbacks.iter().copied())
-        .map(BoxValue::new)
-        .collect();
+    let callbacks = HostCallbacks::new(
+        tree_json.as_deref(),
+        renderer_names,
+        renderer_callbacks,
+        transform_callbacks,
+    )?;
     let options: Json = serde_json::from_str(&options_json)
         .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
     let opts = super::host_options::read(&options)
         .map_err(|e| Error::new(ruby.exception_arg_error(), e))?;
     let mut host = api::Carve::new();
-    if let Some(extensions) = options.get("extensions").and_then(Json::as_array) {
-        for name in extensions.iter().filter_map(Json::as_str) {
-            let selected = options
-                .get("renderers")
-                .and_then(Json::as_object)
-                .and_then(|map| map.get(name))
-                .and_then(Json::as_str)
-                == Some("standard");
-            host.enable_standard(
-                name.parse::<StandardExtension>()
-                    .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?,
-                selected,
-            )
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        }
-    }
-    let mut grouped: BTreeMap<(String, String), Vec<(Channel, RubyRenderer)>> = BTreeMap::new();
-    for (i, descriptor) in renderer_names.into_iter().enumerate() {
-        let (name_version, channel) = descriptor
-            .rsplit_once('\u{1f}')
-            .ok_or_else(|| Error::new(ruby.exception_arg_error(), "invalid renderer descriptor"))?;
-        let (name, version) = name_version
-            .rsplit_once('\u{1f}')
-            .ok_or_else(|| Error::new(ruby.exception_arg_error(), "invalid renderer descriptor"))?;
-        let callback = Opaque::from(*roots[i].as_ref());
-        let selected = match channel {
-            "interactive" => Channel::Interactive,
-            "static" => Channel::BuildTime,
-            _ => {
-                return Err(Error::new(
-                    ruby.exception_arg_error(),
-                    "invalid renderer channel",
-                ))
-            }
-        };
-        grouped
-            .entry((name.to_string(), version.to_string()))
-            .or_default()
-            .push((
-                selected,
-                RubyRenderer {
-                    callback,
-                    declaration: ExtensionDeclaration::new(name, version),
-                },
-            ));
-    }
-    for ((name, version), channels) in grouped {
-        register(&mut host, name, version, channels, None)?;
-    }
-    let offset = roots.len() - transform_callbacks.len();
-    for i in 0..transform_callbacks.len() {
-        let callback = Opaque::from(*roots[offset + i].as_ref());
-        register(
-            &mut host,
-            format!("host.transform.{i}"),
-            "1".into(),
-            Vec::new(),
-            Some(RubyTransform(callback)),
-        )?;
-    }
+    enable_standard_extensions(&mut host, &options, &ruby)?;
+    callbacks.register_renderers(&mut host, &ruby)?;
+    callbacks.register_transforms(&mut host)?;
     let rendered = if let Some(text) = tree_json {
         let tree = api::decode_tree(&text, &TreeReadOptions::default())
             .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
