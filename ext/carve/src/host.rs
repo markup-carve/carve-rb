@@ -31,14 +31,17 @@ fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
 struct RubyRenderer {
     callback: Opaque<Value>,
     declaration: ExtensionDeclaration,
+    resources: Option<Vec<api::ast::Resource>>,
 }
 fn renderer_node_json(
     node: &api::ast::Node,
     declaration: &ExtensionDeclaration,
+    resources: Option<&Vec<api::ast::Resource>>,
 ) -> Result<Json, api::Error> {
     let mut document = api::ast::Document::default();
     document.ast_version = "3.0".into();
     document.extensions = Some(vec![declaration.clone()]);
+    document.resources = resources.cloned();
     let inline = matches!(node, api::ast::Node::InlineExtension(_));
     if inline {
         let mut paragraph = api::ast::Paragraph::default();
@@ -70,7 +73,7 @@ impl Renderer for RubyRenderer {
     fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
-        let value = renderer_node_json(node, &self.declaration)?;
+        let value = renderer_node_json(node, &self.declaration, self.resources.as_ref())?;
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
         Ok(Output::raw(html))
@@ -113,6 +116,7 @@ struct HostCallbacks {
     roots: Vec<BoxValue<Value>>,
     transform_count: usize,
     declared: BTreeMap<(String, String), ExtensionDeclaration>,
+    resources: Option<Vec<api::ast::Resource>>,
 }
 
 impl HostCallbacks {
@@ -135,19 +139,25 @@ impl HostCallbacks {
             .chain(transforms)
             .map(BoxValue::new)
             .collect();
-        let declared = tree_json
-            .and_then(|text| serde_json::from_str::<Json>(text).ok())
+        let document = tree_json.and_then(|text| serde_json::from_str::<Json>(text).ok());
+        let declared = document
+            .as_ref()
             .and_then(|value| value.get("extensions").cloned())
             .and_then(|value| serde_json::from_value::<Vec<ExtensionDeclaration>>(value).ok())
             .unwrap_or_default()
             .into_iter()
             .map(|item| ((item.name.clone(), item.version.clone()), item))
             .collect();
+        let resources = document
+            .as_ref()
+            .and_then(|value| value.get("resources").cloned())
+            .and_then(|value| serde_json::from_value::<Vec<api::ast::Resource>>(value).ok());
         Ok(Self {
             renderer_names,
             roots,
             transform_count,
             declared,
+            resources,
         })
     }
 
@@ -186,6 +196,7 @@ impl HostCallbacks {
                     RubyRenderer {
                         callback,
                         declaration: self.declaration(name, version),
+                        resources: self.resources.clone(),
                     },
                 ));
         }

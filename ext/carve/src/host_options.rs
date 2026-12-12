@@ -58,6 +58,8 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
                     .map_err(|e| e.to_string())?
             }
             "sections" => out.sections = flag(key, item)?,
+            "idPrefix" => out.id_prefix = text(key, item)?.to_string(),
+            "xrefDisplay" => out.xref_display = flag(key, item)?,
             "rawHtml" => out.raw_html = flag(key, item)?,
             "sourceLines" => out.source_lines = flag(key, item)?,
             "smartTypography" => out.smart_typography = flag(key, item)?,
