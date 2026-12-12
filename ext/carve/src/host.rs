@@ -516,30 +516,25 @@ pub(super) fn render_host(
     enable_standard_extensions(&mut host, &options, &ruby)?;
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
-    let rendered = if let Some(text) = tree_json {
-        let tree = api::decode_tree(&text, &TreeReadOptions::default())
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        host.render_tree_with_diagnostics(&tree, &opts)
-    } else {
+    if tree_json.is_none() && !callbacks.renderer_names.is_empty() {
         let parsed = host
-            .parse_with_diagnostics(source.as_str(), &opts.parse_options())
+            .parse(source.as_str(), &opts.parse_options())
             .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         callbacks
             .context
             .lock()
             .map_err(|e| Error::new(ruby.exception_runtime_error(), e.to_string()))?
             .snapshots
-            .push(CallbackMetadata::new(parsed.tree.document()));
-        let mut rendered = host
-            .render_tree_with_diagnostics(&parsed.tree, &opts)
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        let mut diagnostics = parsed.diagnostics;
-        diagnostics.append(&mut rendered.diagnostics);
-        rendered.diagnostics = diagnostics;
-        rendered.suppressed_diagnostics += parsed.suppressed_diagnostics;
-        Ok(rendered)
+            .push(CallbackMetadata::new(parsed.document()));
     }
-    .map_err(|e: api::Error| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+    let rendered = if let Some(text) = tree_json {
+        let tree = api::decode_tree(&text, &TreeReadOptions::default())
+            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+        host.render_tree_with_diagnostics(&tree, &opts)
+    } else {
+        host.render_with_diagnostics(source.as_str(), &opts)
+    }
+    .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
     Ok(serde_json::json!({
         "html": rendered.html,
         "diagnostics": rendered.diagnostics,
