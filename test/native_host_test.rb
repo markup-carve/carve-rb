@@ -55,6 +55,26 @@ class NativeHostTest < Minitest::Test
     assert_equal "extension-renderer-failed", result.fetch("diagnostics").first.fetch("code")
   end
 
+  def test_repeated_renderer_nodes_keep_independent_callback_values
+    tree = note_tree
+    original = tree.fetch("children").first
+    tree["children"] = [original, original.dup, original.merge("fallback" => [
+      { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "other" }] }
+    ]), original.dup]
+    seen = []
+    renderer = lambda do |node|
+      seen << node.fetch("fallback").first.fetch("children").first.fetch("value")
+      node["fallback"] = []
+      "<aside>#{seen.last}</aside>"
+    end
+
+    result = Carve.render_with_host("", tree: tree, options: { mode: :static },
+                                    renderers: { "ex.note" => { static: renderer } })
+    assert_equal %w[fallback fallback other fallback], seen
+    assert_equal 4, result.fetch("html").scan("<aside>").length
+    assert_empty result.fetch("diagnostics")
+  end
+
   def test_inline_extension_renderer_receives_its_node
     node = { "type" => "inline_extension", "name" => "ex.inline", "version" => "1",
              "children" => [], "fallback" => [{ "type" => "text", "value" => "fallback" }] }
