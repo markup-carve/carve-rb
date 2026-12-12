@@ -100,6 +100,40 @@ class NativeHostTest < Minitest::Test
                  Carve.to_html("# Hi", id_prefix: "x-", xref_display: true, transforms: [transform])
   end
 
+  def test_renderer_keeps_nested_extension_declarations
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    inner = { "type" => "block_extension", "name" => "ex.inner", "version" => "1",
+              "children" => [], "fallback" => [fallback] }
+    outer = { "type" => "block_extension", "name" => "ex.outer", "version" => "1",
+              "children" => [inner], "fallback" => [fallback] }
+    declarations = %w[ex.outer ex.inner].map do |name|
+      { "name" => name, "version" => "1", "required" => false, "slots" => [] }
+    end
+    tree = { "type" => "document", "astVersion" => "3.0", "extensions" => declarations,
+             "children" => [outer] }
+    renderer = ->(item) { "<b>#{item.fetch('children').first.fetch('name')}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.outer" => renderer })
+    assert_equal "<b>ex.inner</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
+  def test_renderer_uses_metadata_from_transformed_tree
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    transform = lambda do |tree|
+      tree["extensions"] = [{ "name" => "ex.dynamic", "version" => "1", "required" => false,
+                              "slots" => ["title"] }]
+      tree["resources"] = [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }]
+      tree["children"] = [{ "type" => "block_extension", "name" => "ex.dynamic", "version" => "1",
+                            "children" => [], "fallback" => [fallback], "slots" => { "title" => [fallback] },
+                            "resourceIds" => ["asset"] }]
+      tree
+    end
+    renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}:#{item.fetch('slots').fetch('title').first.fetch('type')}</b>" }
+    result = Carve.render_with_host("hello", renderers: { "ex.dynamic" => renderer }, transforms: [transform])
+    assert_equal "<b>asset:paragraph</b>", result.fetch("html")
+    assert_empty result.fetch("diagnostics")
+  end
+
   def test_code_fence_can_take_a_host_renderer_through_a_transform
     source = "```mermaid\ngraph TD;\n```"
     claim = lambda do |tree|

@@ -10,6 +10,7 @@ use magnus::{
 };
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 fn host_error(message: impl ToString) -> api::Error {
     api::Error::option("host", message.to_string())
@@ -31,17 +32,30 @@ fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
 struct RubyRenderer {
     callback: Opaque<Value>,
     declaration: ExtensionDeclaration,
+    context: Arc<Mutex<CallbackContext>>,
+}
+
+#[derive(Default)]
+struct CallbackContext {
+    declarations: Vec<ExtensionDeclaration>,
     resources: Option<Vec<api::ast::Resource>>,
 }
 fn renderer_node_json(
     node: &api::ast::Node,
-    declaration: &ExtensionDeclaration,
-    resources: Option<&Vec<api::ast::Resource>>,
+    fallback: &ExtensionDeclaration,
+    context: &CallbackContext,
 ) -> Result<Json, api::Error> {
     let mut document = api::ast::Document::default();
     document.ast_version = "3.0".into();
-    document.extensions = Some(vec![declaration.clone()]);
-    document.resources = resources.cloned();
+    let mut declarations = context.declarations.clone();
+    if !declarations
+        .iter()
+        .any(|item| item.name == fallback.name && item.version == fallback.version)
+    {
+        declarations.push(fallback.clone());
+    }
+    document.extensions = Some(declarations.clone());
+    document.resources = context.resources.clone();
     let inline = matches!(node, api::ast::Node::InlineExtension(_));
     if inline {
         let mut paragraph = api::ast::Paragraph::default();
@@ -53,7 +67,7 @@ fn renderer_node_json(
         document.children.push(node.clone());
     }
     let mut read = TreeReadOptions::default();
-    read.extensions = std::slice::from_ref(declaration);
+    read.extensions = &declarations;
     let tree = Tree::try_from_document(&document, &read)?;
     let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
     let child = encoded["children"]
@@ -73,23 +87,32 @@ impl Renderer for RubyRenderer {
     fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
-        let value = renderer_node_json(node, &self.declaration, self.resources.as_ref())?;
+        let context = self.context.lock().map_err(host_error)?;
+        let value = renderer_node_json(node, &self.declaration, &context)?;
+        drop(context);
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
         Ok(Output::raw(html))
     }
 }
 
-struct RubyTransform(Opaque<Value>);
+struct RubyTransform {
+    callback: Opaque<Value>,
+    context: Arc<Mutex<CallbackContext>>,
+}
 impl DocumentTransform for RubyTransform {
     fn transform(&self, view: Tree) -> Result<Tree, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
-        let callback = ruby.get_inner(self.0);
+        let callback = ruby.get_inner(self.callback);
         let value: Json = serde_json::from_str(&api::encode_tree(&view)).map_err(host_error)?;
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
-        api::decode_tree(&next.to_string(), &TreeReadOptions::default())
+        let tree = api::decode_tree(&next.to_string(), &TreeReadOptions::default())?;
+        let mut context = self.context.lock().map_err(host_error)?;
+        context.declarations = tree.document().extensions.clone().unwrap_or_default();
+        context.resources = tree.document().resources.clone();
+        Ok(tree)
     }
 }
 
@@ -116,7 +139,7 @@ struct HostCallbacks {
     roots: Vec<BoxValue<Value>>,
     transform_count: usize,
     declared: BTreeMap<(String, String), ExtensionDeclaration>,
-    resources: Option<Vec<api::ast::Resource>>,
+    context: Arc<Mutex<CallbackContext>>,
 }
 
 impl HostCallbacks {
@@ -140,7 +163,7 @@ impl HostCallbacks {
             .map(BoxValue::new)
             .collect();
         let document = tree_json.and_then(|text| serde_json::from_str::<Json>(text).ok());
-        let declared = document
+        let declared: BTreeMap<(String, String), ExtensionDeclaration> = document
             .as_ref()
             .and_then(|value| value.get("extensions").cloned())
             .and_then(|value| serde_json::from_value::<Vec<ExtensionDeclaration>>(value).ok())
@@ -152,12 +175,16 @@ impl HostCallbacks {
             .as_ref()
             .and_then(|value| value.get("resources").cloned())
             .and_then(|value| serde_json::from_value::<Vec<api::ast::Resource>>(value).ok());
+        let context = Arc::new(Mutex::new(CallbackContext {
+            declarations: declared.values().cloned().collect(),
+            resources,
+        }));
         Ok(Self {
             renderer_names,
             roots,
             transform_count,
             declared,
-            resources,
+            context,
         })
     }
 
@@ -196,7 +223,7 @@ impl HostCallbacks {
                     RubyRenderer {
                         callback,
                         declaration: self.declaration(name, version),
-                        resources: self.resources.clone(),
+                        context: Arc::clone(&self.context),
                     },
                 ));
         }
@@ -214,7 +241,10 @@ impl HostCallbacks {
                 host,
                 ExtensionDeclaration::new(format!("host.transform.{i}"), "1"),
                 Vec::new(),
-                Some(RubyTransform(callback)),
+                Some(RubyTransform {
+                    callback,
+                    context: Arc::clone(&self.context),
+                }),
             )?;
         }
         Ok(())
