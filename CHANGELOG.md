@@ -13,7 +13,7 @@ The Ruby binding builds on the Carve 0.2.1 engine. Its Ruby entry points keep th
 
 ### Breaking
 
-- `<=>` now renders as text; use `<==>` for the double arrow. Parsed trees expose six long-arrow smart punctuation kinds and the engine's 3.0 AST envelope. Consumers that enumerate kinds or read raw tree JSON should accept them.
+- `<=>` now renders as text; use `<==>` for the double arrow. Parsed trees use AST version 3.0 and expose six long-arrow smart punctuation kinds. Consumers that enumerate kinds or read raw tree JSON should accept them.
 
 ### Fixes
 
