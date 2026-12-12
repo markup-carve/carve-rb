@@ -89,9 +89,13 @@ class NativeHostTest < Minitest::Test
              "resources" => [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }],
              "children" => [node] }
     renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}</b>" }
-    result = Carve.render_with_host("", tree: tree, renderers: { "ex.resource" => renderer })
-    assert_equal "<b>asset</b>", result.fetch("html")
-    assert_empty result.fetch("diagnostics")
+    envelope = { "astVersion" => "3.0", "extensions" => tree.fetch("extensions"),
+                 "document" => tree.reject { |key, _| key == "extensions" } }
+    [tree, envelope].each do |input|
+      result = Carve.render_with_host("", tree: input, renderers: { "ex.resource" => renderer })
+      assert_equal "<b>asset</b>", result.fetch("html")
+      assert_empty result.fetch("diagnostics")
+    end
   end
 
   def test_new_render_options_reach_native_host

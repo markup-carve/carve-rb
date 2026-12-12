@@ -162,10 +162,16 @@ impl HostCallbacks {
             .chain(transforms)
             .map(BoxValue::new)
             .collect();
-        let document = tree_json.and_then(|text| serde_json::from_str::<Json>(text).ok());
-        let declared: BTreeMap<(String, String), ExtensionDeclaration> = document
+        let tree = tree_json.and_then(|text| serde_json::from_str::<Json>(text).ok());
+        let document = tree
             .as_ref()
-            .and_then(|value| value.get("extensions").cloned())
+            .and_then(|value| value.get("document"))
+            .or(tree.as_ref());
+        let declared: BTreeMap<(String, String), ExtensionDeclaration> = tree
+            .as_ref()
+            .and_then(|value| value.get("extensions"))
+            .or_else(|| document.and_then(|value| value.get("extensions")))
+            .cloned()
             .and_then(|value| serde_json::from_value::<Vec<ExtensionDeclaration>>(value).ok())
             .unwrap_or_default()
             .into_iter()
