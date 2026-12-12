@@ -80,15 +80,6 @@ class NativeHostTest < Minitest::Test
     assert_empty result.fetch("diagnostics")
   end
 
-  def test_source_renderer_keeps_standard_extension_slots
-    source = "::: tabs\n::: tab {title=A}\nx\n:::\n:::\n"
-    renderer = ->(node) { "<b>#{node.fetch('name')}</b>" }
-    result = Carve.render_with_host(source, options: { extensions: ["carve.tabs"], mode: :static },
-                                    renderers: { "carve.tabs" => renderer })
-    assert_equal "<b>carve.tabs</b>", result.fetch("html")
-    assert_empty result.fetch("diagnostics")
-  end
-
   def test_renderer_keeps_document_resources
     node = { "type" => "block_extension", "name" => "ex.resource", "version" => "1",
              "children" => [], "fallback" => [{ "type" => "paragraph", "children" => [

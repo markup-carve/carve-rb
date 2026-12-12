@@ -516,17 +516,6 @@ pub(super) fn render_host(
     enable_standard_extensions(&mut host, &options, &ruby)?;
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
-    if tree_json.is_none() && !callbacks.renderer_names.is_empty() {
-        let parsed = host
-            .parse(source.as_str(), &opts.parse_options())
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        callbacks
-            .context
-            .lock()
-            .map_err(|e| Error::new(ruby.exception_runtime_error(), e.to_string()))?
-            .snapshots
-            .push(CallbackMetadata::new(parsed.document()));
-    }
     let rendered = if let Some(text) = tree_json {
         let tree = api::decode_tree(&text, &TreeReadOptions::default())
             .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
