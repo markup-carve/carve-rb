@@ -98,6 +98,31 @@ class NativeHostTest < Minitest::Test
     end
   end
 
+  def test_renderer_keeps_table_header_references_outside_its_node
+    text = { "type" => "text", "value" => "x" }
+    content = [{ "type" => "cell_paragraph", "children" => [text] }]
+    header = { "type" => "table_cell", "header" => true, "attrs" => { "id" => "h" }, "children" => content }
+    reference = { "type" => "table_cell", "header" => false, "headerIds" => ["h"], "children" => content }
+    header_table = { "type" => "table", "columns" => [], "children" => [
+      { "type" => "table_head", "children" => [{ "type" => "table_row", "children" => [header] }] }
+    ] }
+    referenced_table = { "type" => "table", "columns" => [], "children" => [
+      { "type" => "table_body", "children" => [{ "type" => "table_row", "children" => [reference] }] }
+    ] }
+    extension = { "type" => "block_extension", "name" => "ex.table", "version" => "1",
+                  "children" => [referenced_table], "fallback" => [] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.table", "version" => "1", "required" => false, "slots" => [] }],
+             "children" => [header_table, extension] }
+    renderer = lambda do |node|
+      cell = node.fetch("children").first.fetch("children").first.fetch("children").first.fetch("children").first
+      "<b>#{cell.fetch('headerIds').first}</b>"
+    end
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.table" => renderer })
+    assert result.fetch("html").end_with?("<b>h</b>")
+    assert_empty result.fetch("diagnostics")
+  end
+
   def test_new_render_options_reach_native_host
     transform = ->(tree) { tree }
     assert_equal Carve.to_html("# Hi", id_prefix: "x-", xref_display: true),
