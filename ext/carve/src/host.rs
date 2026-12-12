@@ -37,17 +37,38 @@ struct RubyRenderer {
 
 #[derive(Default)]
 struct CallbackContext {
+    snapshots: Vec<CallbackMetadata>,
+}
+
+struct CallbackMetadata {
     declarations: Vec<ExtensionDeclaration>,
     resources: Option<Vec<api::ast::Resource>>,
+}
+
+impl CallbackContext {
+    fn node_json(
+        &self,
+        node: &api::ast::Node,
+        fallback: &ExtensionDeclaration,
+    ) -> Result<Json, api::Error> {
+        let mut last_error = None;
+        for metadata in self.snapshots.iter().rev() {
+            match renderer_node_json(node, fallback, metadata) {
+                Ok(value) => return Ok(value),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| host_error("no callback metadata")))
+    }
 }
 fn renderer_node_json(
     node: &api::ast::Node,
     fallback: &ExtensionDeclaration,
-    context: &CallbackContext,
+    metadata: &CallbackMetadata,
 ) -> Result<Json, api::Error> {
     let mut document = api::ast::Document::default();
     document.ast_version = "3.0".into();
-    let mut declarations = context.declarations.clone();
+    let mut declarations = metadata.declarations.clone();
     if !declarations
         .iter()
         .any(|item| item.name == fallback.name && item.version == fallback.version)
@@ -55,7 +76,7 @@ fn renderer_node_json(
         declarations.push(fallback.clone());
     }
     document.extensions = Some(declarations.clone());
-    document.resources = context.resources.clone();
+    document.resources = metadata.resources.clone();
     let inline = matches!(node, api::ast::Node::InlineExtension(_));
     if inline {
         let mut paragraph = api::ast::Paragraph::default();
@@ -88,7 +109,7 @@ impl Renderer for RubyRenderer {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
         let context = self.context.lock().map_err(host_error)?;
-        let value = renderer_node_json(node, &self.declaration, &context)?;
+        let value = context.node_json(node, &self.declaration)?;
         drop(context);
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
@@ -110,8 +131,10 @@ impl DocumentTransform for RubyTransform {
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
         let tree = api::decode_tree(&next.to_string(), &TreeReadOptions::default())?;
         let mut context = self.context.lock().map_err(host_error)?;
-        context.declarations = tree.document().extensions.clone().unwrap_or_default();
-        context.resources = tree.document().resources.clone();
+        context.snapshots.push(CallbackMetadata {
+            declarations: tree.document().extensions.clone().unwrap_or_default(),
+            resources: tree.document().resources.clone(),
+        });
         Ok(tree)
     }
 }
@@ -182,8 +205,10 @@ impl HostCallbacks {
             .and_then(|value| value.get("resources").cloned())
             .and_then(|value| serde_json::from_value::<Vec<api::ast::Resource>>(value).ok());
         let context = Arc::new(Mutex::new(CallbackContext {
-            declarations: declared.values().cloned().collect(),
-            resources,
+            snapshots: vec![CallbackMetadata {
+                declarations: declared.values().cloned().collect(),
+                resources,
+            }],
         }));
         Ok(Self {
             renderer_names,

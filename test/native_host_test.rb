@@ -138,6 +138,30 @@ class NativeHostTest < Minitest::Test
     assert_empty result.fetch("diagnostics")
   end
 
+  def test_rejected_transform_keeps_renderer_context
+    fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
+    node = { "type" => "block_extension", "name" => "ex.resource", "version" => "1",
+             "children" => [], "fallback" => [fallback], "resourceIds" => ["asset"] }
+    tree = { "type" => "document", "astVersion" => "3.0",
+             "extensions" => [{ "name" => "ex.resource", "version" => "1", "required" => false, "slots" => [] }],
+             "resources" => [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }],
+             "children" => [node] }
+    transform = lambda do |view|
+      view.delete("resources")
+      view.fetch("children").first.delete("resourceIds")
+      2.times do
+        view.fetch("children") << { "type" => "paragraph", "attrs" => { "id" => "dup" },
+                                    "children" => [{ "type" => "text", "value" => "dup" }] }
+      end
+      view
+    end
+    renderer = ->(item) { "<b>#{item.fetch('resourceIds').first}</b>" }
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.resource" => renderer },
+                                    transforms: [transform])
+    assert_equal "<b>asset</b>", result.fetch("html")
+    assert_equal "extension-transform-failed", result.fetch("diagnostics").first.fetch("code")
+  end
+
   def test_code_fence_can_take_a_host_renderer_through_a_transform
     source = "```mermaid\ngraph TD;\n```"
     claim = lambda do |tree|
