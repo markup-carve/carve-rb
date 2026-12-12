@@ -30,8 +30,8 @@ fn string_map(key: &str, value: &Value) -> Result<BTreeMap<String, String>, Stri
         .collect()
 }
 
-pub(crate) fn read(value: &Value) -> Result<api::Options, String> {
-    let mut out = api::Options::default();
+pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
+    let mut out = api::RenderOptions::default();
     let map = value.as_object().ok_or("options must be an object")?;
     for (key, item) in map {
         match key.as_str() {
@@ -43,15 +43,19 @@ pub(crate) fn read(value: &Value) -> Result<api::Options, String> {
                 }
             }
             "headingIds" => {
-                out.heading_ids =
-                    HeadingIds::from_name(text(key, item)?).ok_or("invalid headingIds")?
+                out.heading_ids = text(key, item)?
+                    .parse::<HeadingIds>()
+                    .map_err(|e| e.to_string())?
             }
             "profile" => {
-                out.profile = Profile::from_name(text(key, item)?).ok_or("invalid profile")?
+                out.profile = text(key, item)?
+                    .parse::<Profile>()
+                    .map_err(|e| e.to_string())?
             }
             "softBreak" => {
-                out.soft_break =
-                    SoftBreak::from_name(text(key, item)?).ok_or("invalid softBreak")?
+                out.soft_break = text(key, item)?
+                    .parse::<SoftBreak>()
+                    .map_err(|e| e.to_string())?
             }
             "sections" => out.sections = flag(key, item)?,
             "rawHtml" => out.raw_html = flag(key, item)?,
@@ -60,8 +64,20 @@ pub(crate) fn read(value: &Value) -> Result<api::Options, String> {
             "roundtrip" => out.roundtrip = flag(key, item)?,
             "strictLosses" => out.strict_losses = flag(key, item)?,
             "symbols" => out.symbols = string_map(key, item)?,
-            "labels" => out.labels.extend(string_map(key, item)?),
-            "allowLosses" => out.allow_losses = strings(key, item)?,
+            "labels" => {
+                for (name, value) in string_map(key, item)? {
+                    out.labels.set(&name, value).map_err(|e| e.to_string())?;
+                }
+            }
+            "allowLosses" => {
+                out.allow_losses = strings(key, item)?
+                    .iter()
+                    .map(|code| {
+                        api::DiagnosticCode::from_catalog(code)
+                            .ok_or_else(|| format!("unknown loss code {code}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+            }
             "maxLosses" => {
                 out.max_losses = item
                     .as_u64()
@@ -161,14 +177,15 @@ pub(crate) fn read(value: &Value) -> Result<api::Options, String> {
                     .filter(|v| !v.is_null())
                     .map(|v| text("codeBlockRenderer.result", v).map(str::to_string))
                     .transpose()?;
-                out.code_block_renderer = Some(CodeBlockRenderer::new(move |node, default| {
-                    let own = node.get("syntax").and_then(Value::as_str).unwrap_or("");
+                out.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
+                    let own = request.node.syntax.as_deref().unwrap_or("");
                     if syntax.as_deref().is_some_and(|s| s != own) {
                         return None;
                     }
-                    result
-                        .as_ref()
-                        .map(|html| html.replace("{default}", default).replace("{syntax}", own))
+                    result.as_ref().map(|html| {
+                        html.replace("{default}", request.default_html)
+                            .replace("{syntax}", own)
+                    })
                 }));
             }
             "extensions" | "renderers" => {}

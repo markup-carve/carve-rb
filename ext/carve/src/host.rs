@@ -1,7 +1,7 @@
 //! Ruby callbacks for the native Carve 0.2 extension host.
 use ::carve::api::{
-    self, Channel, DocumentTransform, Extension, ExtensionDeclaration, RenderContext, Renderer,
-    Tree,
+    self, Channel, DocumentTransform, Extension, ExtensionDeclaration, Output, RenderContext,
+    Renderer, StandardExtension, Tree, TreeReadOptions,
 };
 use magnus::{
     prelude::*,
@@ -12,10 +12,7 @@ use serde_json::Value as Json;
 use std::collections::BTreeMap;
 
 fn host_error(message: impl ToString) -> api::Error {
-    api::Error::Option {
-        option: "host".into(),
-        message: message.to_string(),
-    }
+    api::Error::option("host", message.to_string())
 }
 
 fn json_module(ruby: &Ruby) -> Result<Value, Error> {
@@ -31,13 +28,28 @@ fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
     serde_json::from_str(&text).map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
 }
 
-struct RubyRenderer(Opaque<Value>);
+struct RubyRenderer {
+    callback: Opaque<Value>,
+    declaration: ExtensionDeclaration,
+}
 impl Renderer for RubyRenderer {
-    fn render(&self, node: &Json, _cx: &RenderContext<'_>) -> Result<String, api::Error> {
+    fn render(&self, node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
-        let callback = ruby.get_inner(self.0);
-        let arg = json_to_ruby(&ruby, node).map_err(host_error)?;
-        callback.funcall("call", (arg,)).map_err(host_error)
+        let callback = ruby.get_inner(self.callback);
+        let mut document = api::ast::Document::default();
+        document.ast_version = "3.0".into();
+        document.extensions = Some(vec![self.declaration.clone()]);
+        document.children.push(node.clone());
+        let mut read = TreeReadOptions::default();
+        read.extensions = std::slice::from_ref(&self.declaration);
+        let tree = Tree::try_from_document(&document, &read).map_err(host_error)?;
+        let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
+        let value = encoded["children"]
+            .get(0)
+            .ok_or_else(|| host_error("missing renderer node"))?;
+        let arg = json_to_ruby(&ruby, value).map_err(host_error)?;
+        let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
+        Ok(Output::raw(html))
     }
 }
 
@@ -50,7 +62,7 @@ impl DocumentTransform for RubyTransform {
         let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
-        api::decode_tree(&next.to_string())
+        api::decode_tree(&next.to_string(), &TreeReadOptions::default())
     }
 }
 
@@ -58,13 +70,18 @@ fn register(
     host: &mut api::Carve,
     name: String,
     version: String,
-    renderers: Vec<(Channel, Box<dyn Renderer>)>,
-    transform: Option<Box<dyn DocumentTransform>>,
+    renderers: Vec<(Channel, RubyRenderer)>,
+    transform: Option<RubyTransform>,
 ) -> Result<(), Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
-    let mut extension = Extension::new(ExtensionDeclaration::new(name, version));
-    extension.renderers = renderers;
-    extension.transform = transform;
+    let mut extension =
+        Extension::new(ExtensionDeclaration::new(name, version)).with_trusted_raw(true);
+    for (channel, renderer) in renderers {
+        extension = extension.with_renderer(channel, renderer);
+    }
+    if let Some(transform) = transform {
+        extension = extension.with_transform(transform);
+    }
     host.register_extension(extension)
         .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
 }
@@ -105,12 +122,15 @@ pub(super) fn render_host(
                 .and_then(|map| map.get(name))
                 .and_then(Json::as_str)
                 == Some("standard");
-            host.enable_standard(name, selected)
-                .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+            host.enable_standard(
+                name.parse::<StandardExtension>()
+                    .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?,
+                selected,
+            )
+            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         }
     }
-    let mut grouped: BTreeMap<(String, String), Vec<(Channel, Box<dyn Renderer>)>> =
-        BTreeMap::new();
+    let mut grouped: BTreeMap<(String, String), Vec<(Channel, RubyRenderer)>> = BTreeMap::new();
     for (i, descriptor) in renderer_names.into_iter().enumerate() {
         let (name_version, channel) = descriptor
             .rsplit_once('\u{1f}')
@@ -132,7 +152,13 @@ pub(super) fn render_host(
         grouped
             .entry((name.to_string(), version.to_string()))
             .or_default()
-            .push((selected, Box::new(RubyRenderer(callback))));
+            .push((
+                selected,
+                RubyRenderer {
+                    callback,
+                    declaration: ExtensionDeclaration::new(name, version),
+                },
+            ));
     }
     for ((name, version), channels) in grouped {
         register(&mut host, name, version, channels, None)?;
@@ -145,11 +171,11 @@ pub(super) fn render_host(
             format!("host.transform.{i}"),
             "1".into(),
             Vec::new(),
-            Some(Box::new(RubyTransform(callback))),
+            Some(RubyTransform(callback)),
         )?;
     }
     let rendered = if let Some(text) = tree_json {
-        let tree = api::decode_tree(&text)
+        let tree = api::decode_tree(&text, &TreeReadOptions::default())
             .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         host.render_tree_with_diagnostics(&tree, &opts)
     } else {

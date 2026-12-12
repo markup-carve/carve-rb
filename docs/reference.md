@@ -26,4 +26,4 @@ The old `safe: false` spelling does not enable raw HTML. Use `raw_html: true` fo
 
 ## Source installation
 
-Build the gem with `bundle exec rake compile`. Cargo fetches the published `carve-lang` 0.2.0 crate, then `bundle exec rake test` runs the Ruby tests. The source gem pins the Rust engine in `ext/carve/Cargo.toml`.
+Build the gem with `bundle exec rake compile`. Cargo fetches the Rust engine pinned in `ext/carve/Cargo.toml`, then `bundle exec rake test` runs the Ruby tests. The source gem pins the Rust engine in `ext/carve/Cargo.toml`.

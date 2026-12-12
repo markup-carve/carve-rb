@@ -44,8 +44,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "carve-lang"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14f516bdfd07938a5340d08b1ca53624e1307d3489d1dac818f39761502f1eea"
+source = "git+https://github.com/markup-carve/carve-rs.git?rev=6eefecd658b323562a6bc4e2a304c9e188597ba4#6eefecd658b323562a6bc4e2a304c9e188597ba4"
 dependencies = [
  "aho-corasick",
  "bumpalo",
@@ -56,6 +55,7 @@ dependencies = [
  "html5ever",
  "libc",
  "markup5ever_rcdom",
+ "memchr",
  "regex",
  "regex-syntax",
  "serde",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "carve-rb"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "carve-lang",
  "magnus",
@@ -113,9 +113,9 @@ dependencies = [
 
 [[package]]
 name = "comrak"
-version = "1.2.0"
+version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a253d04a12dff46b9ff641890e76bad5f6475afa891faac93d736a04fed5804e"
+checksum = "ac4aefd153647d94f9092ad84c36c0551355375d37ae16f9c1d744aa8b1c6972"
 dependencies = [
  "caseless",
  "entities",

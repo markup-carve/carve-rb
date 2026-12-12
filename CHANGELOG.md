@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+The Ruby binding builds on the Carve 0.2.1 engine. Its Ruby entry points keep the same names while parse, render, import, export, and writer calls receive the engine's current behavior.
+
+### Breaking
+
+- `<=>` now renders as text; use `<==>` for the double arrow. Parsed trees expose six long-arrow smart punctuation kinds and the engine's 3.0 AST envelope. Consumers that enumerate kinds or read raw tree JSON should accept them.
+
+### Fixes
+
+- HTML and Djot imports preserve more list, table, caption, reference, and inline content. Writer and formatter escape placement follows the engine's Stage B rules.
+- The binding follows the engine's typed host renderer and option APIs while keeping Ruby callback entry points available.
+
+### Improvements
+
+- Built on carve 0.2.1, including the updated diagnostics and import loss reporting.
+
+**Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.2.0...v0.2.1
+
 ## [0.2.0] - 2026-12-04
 
 The Ruby binding moves to the Carve 0.2 engine: the `carve-lang` crate from carve-rs, bound through its 0.2 JSON API. Trees, diagnostics, options and includes take the 0.2 shapes; [the migration guide](docs/guide.md) maps the 0.1 calls.
