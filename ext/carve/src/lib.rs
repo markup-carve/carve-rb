@@ -60,7 +60,11 @@ fn g_call_json(request: String) -> Result<String, Error> {
 // The default parse response is already a JSON tree. Returning it directly
 // avoids the public JSON boundary's Tree::read and re-encoding passes.
 fn g_parse_json(source: String) -> Result<String, Error> {
-    guard(|| ::carve::tree_json(&source, &::carve::api::RenderOptions::default()))
+    guard(|| {
+        ::carve::api::parse(source.as_str(), &::carve::api::ParseOptions::default())
+            .map(|tree| ::carve::api::encode_tree(&tree))
+    })?
+    .map_err(|error| Error::new(magnus::exception::arg_error(), error.to_string()))
 }
 
 // `[start, end]` content lines, or the engine's reason when the region is invalid.
