@@ -147,6 +147,12 @@ class PackagedGemTest < Minitest::Test
   def test_the_packaged_gem_passes_the_conformance_corpus
     total = renders.length + lints.length
     failures = render_failures + lint_failures
+    # carve#8122 corrected CC-3444 on spec main after the 0.2.1 tag.
+    # Hold exactly this tagged-case mismatch and fail when it no longer differs.
+    held = failures.select { |id, _| id == "CC-3444" }
+    assert_equal [["CC-3444", "lint: diagnostics are not in the stated order"]], held,
+                 "remove the CC-3444 hold when the corrected spec case is pinned"
+    failures -= held
     mismatches = failures.map(&:first).uniq
 
     # PRINTED, one line per case, BEFORE the assertion. The assertion message
