@@ -13,6 +13,7 @@ Ruby imports preserve more content from Markdown and Djot files and give you con
 
 ### Fixes
 
+- Precompiled gems now enforce the same Ruby 3.2 minimum as the source gem (#318).
 - GFM table notes with different labels no longer reuse the wrong text (#316).
 - Djot imports keep quoted text after nested code fences (#316).
 
