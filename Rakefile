@@ -14,6 +14,17 @@ require "rake/extensiontask"
 
 GEMSPEC = Gem::Specification.load("carve.gemspec")
 
+# rb-sys-dock supplies every Ruby in its image. Filter before rake-compiler
+# defines tasks: it derives both the packaged binaries and the gem's Ruby
+# range (including the upper bound for source fallback) from this list.
+if ENV.key?("RUBY_TARGET")
+  versions = ENV.fetch("RUBY_CC_VERSION").split(":").select do |version|
+    GEMSPEC.required_ruby_version.satisfied_by?(Gem::Version.new(version))
+  end
+  abort "No cross Ruby satisfies #{GEMSPEC.required_ruby_version}" if versions.empty?
+  ENV["RUBY_CC_VERSION"] = versions.join(":")
+end
+
 # `rake gem` packages the source gem, `rake native:<platform> gem` a platform
 # gem carrying lib/carve/<ruby minor>/carve.<dlext> per Ruby ABI.
 Gem::PackageTask.new(GEMSPEC).define
