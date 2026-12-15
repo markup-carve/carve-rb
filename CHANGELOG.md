@@ -9,16 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.2] - 2026-12-15
 
-Ruby imports preserve more formatting from pasted documents and more content from Djot files.
+Ruby imports preserve more content from Markdown and Djot files and give you control over HTML alignment.
 
 ### Fixes
 
-- HTML imported from Word and Google Docs keeps list structure and inherited text styles (#316).
-- Djot imports preserve note labels and fenced content (#316).
+- GFM table notes with different labels no longer reuse the wrong text (#316).
+- Djot imports keep quoted text after nested code fences (#316).
 
 ### Improvements
 
-- The Ruby gem is built on carve 0.2.2 and now reads table cell alignment from CSS (#316).
+- Built on carve 0.2.2, the Ruby gem can map HTML text alignment to CSS classes (#316).
 
 **Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.2.1...v0.2.2
 
