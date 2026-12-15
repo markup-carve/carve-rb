@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+Ruby imports preserve more content from Markdown and Djot files and give you control over HTML alignment.
+
+### Fixes
+
+- GFM table notes with different labels no longer reuse the wrong text (#316).
+- Djot imports keep quoted text after nested code fences (#316).
+
+### Improvements
+
+- Built on carve 0.2.2, the Ruby gem can map HTML text alignment to CSS classes (#316).
+
+**Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.2.1...v0.2.2
+
 ## [0.2.1] - 2026-12-12
 
 The Ruby binding builds on the Carve 0.2.1 engine. Its Ruby entry points keep the same names while parse, render, import, export, and writer calls receive the engine's current behavior.
