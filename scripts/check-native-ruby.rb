@@ -6,7 +6,8 @@ source = Gem::Specification.load(File.expand_path("../carve.gemspec", __dir__))
 package = Gem::Package.new(ARGV.fetch(0))
 spec = package.spec
 binaries = package.contents.grep(/\.(?:so|bundle|dll)\z/)
-abort "#{spec.full_name}: no native extensions" if binaries.empty?
+requested = ARGV.fetch(1).split(",").map { |minor| Gem::Version.new(minor) }.sort
+abort "No Ruby ABIs requested" if requested.empty?
 
 abis = binaries.map do |path|
   minor = path[%r{\Alib/carve/(\d+\.\d+)/carve\.(?:so|bundle|dll)\z}, 1]
@@ -14,6 +15,10 @@ abis = binaries.map do |path|
 
   Gem::Version.new(minor)
 end.sort
+
+unless abis == requested
+  abort "#{spec.full_name}: expected binaries for #{requested.join(', ')}, got #{abis.join(', ')}"
+end
 
 # The only extra constraint is rake-compiler's upper bound. Newer Rubies
 # must resolve to the source gem until there is a binary for their ABI.
