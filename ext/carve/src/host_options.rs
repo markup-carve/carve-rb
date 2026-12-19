@@ -100,7 +100,11 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
                     (None, None, 0) => UrlPolicy::default(),
                     (Some(deny), None, 1) => UrlPolicy::Deny(strings(key, deny)?),
                     (None, Some(allow), 1) => UrlPolicy::Allow(strings(key, allow)?),
-                    _ => return Err("urlPolicy must be empty or have exactly one of allow or deny".into()),
+                    _ => {
+                        return Err(
+                            "urlPolicy must be empty or have exactly one of allow or deny".into(),
+                        )
+                    }
                 };
             }
             "social" => {
