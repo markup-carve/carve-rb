@@ -267,10 +267,11 @@ class NativeHostTest < Minitest::Test
   end
 
   def test_callback_stays_alive_during_gc_and_drops_after_render
-    html, reference = render_with_weak_callback
-    assert_equal "<aside>alive</aside>", html
-    # Ruby 3.2's conservative stack scan can keep a stale copy for one GC; a binding that keeps the callback fails every try.
-    collected = 5.times.any? { GC.start(full_mark: true, immediate_sweep: true); !reference.weakref_alive? }
-    assert collected, "the native host still references the renderer callback after render"
+    rendered = Array.new(10) { render_with_weak_callback }
+    assert_equal ["<aside>alive</aside>"], rendered.map(&:first).uniq
+    3.times { GC.start(full_mark: true, immediate_sweep: true) }
+    # Ruby 3.2's conservative stack scan can pin one stale lambda address; a binding that keeps callbacks keeps all ten.
+    alive = rendered.count { |_html, reference| reference.weakref_alive? }
+    assert_operator alive, :<=, 1, "the native host still references renderer callbacks after render"
   end
 end
