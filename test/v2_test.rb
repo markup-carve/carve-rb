@@ -294,6 +294,18 @@ class CarveV2Test < Minitest::Test
     assert_includes codes.call(upgrade: true), "thematic-break-spelling"
   end
 
+  def test_style_lint_rules_are_opt_in_through_rules
+    codes = ->(**opts) { Carve.lint("[click here](https://x.example)\n", **opts).map { |d| d[:code] } }
+    refute_includes codes.call, "non-descriptive-link-text"
+    assert_includes codes.call(rules: { "non-descriptive-link-text" => "on" }), "non-descriptive-link-text"
+  end
+
+  def test_code_and_div_openers_take_trailing_attributes
+    assert_equal "<pre id=\"y\" class=\"x\"><code class=\"language-ruby\">puts 1\n</code></pre>",
+                 Carve.to_html("```ruby {.x #y}\nputs 1\n```\n")
+    assert_includes Carve.to_html("::: note {.a}\nhi\n:::\n"), "class=\"admonition note a\""
+  end
+
   def test_every_listed_standard_extension_enables
     Carve::EXTENSIONS.each { |name| Carve.to_html("Hi", extensions: [name]) }
     html = Carve.to_html("::: details\nBody\n:::\n", extensions: ["carve.details"],

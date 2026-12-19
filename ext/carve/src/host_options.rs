@@ -95,16 +95,16 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
             }
             "urlPolicy" => {
                 let policy = item.as_object().ok_or("urlPolicy must be an object")?;
-                out.url_policy = if policy.len() == 1 {
-                    if let Some(deny) = policy.get("deny") {
-                        UrlPolicy::Deny(strings(key, deny)?)
-                    } else if let Some(allow) = policy.get("allow") {
-                        UrlPolicy::Allow(strings(key, allow)?)
-                    } else {
-                        return Err("urlPolicy must have allow or deny".into());
+                // An empty object is the default deny list, as in the engine's JSON options.
+                out.url_policy = match (policy.get("deny"), policy.get("allow"), policy.len()) {
+                    (None, None, 0) => UrlPolicy::default(),
+                    (Some(deny), None, 1) => UrlPolicy::Deny(strings(key, deny)?),
+                    (None, Some(allow), 1) => UrlPolicy::Allow(strings(key, allow)?),
+                    _ => {
+                        return Err(
+                            "urlPolicy must be empty or have exactly one of allow or deny".into(),
+                        )
                     }
-                } else {
-                    return Err("urlPolicy must have exactly one of allow or deny".into());
                 };
             }
             "social" => {

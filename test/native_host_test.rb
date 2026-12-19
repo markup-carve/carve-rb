@@ -20,6 +20,17 @@ class NativeHostTest < Minitest::Test
     assert_raises(ArgumentError) { Carve.to_html("= Guide\n", heading_shift: 6, transforms: [keep]) }
   end
 
+  def test_native_host_reads_an_empty_url_policy_as_the_default
+    keep = ->(tree) { tree }
+    source = "[a](javascript:alert(1)) [b](https://x.example)\n"
+    expected = Carve.to_html(source, url_policy: {})
+    assert_equal Carve.to_html(source), expected
+    assert_equal expected, Carve.to_html(source, url_policy: {}, transforms: [keep])
+    assert_raises(ArgumentError) do
+      Carve.to_html(source, url_policy: { allow: ["https"], deny: ["javascript"] }, transforms: [keep])
+    end
+  end
+
   def test_heading_permalink_transform
     permalink = lambda do |tree|
       tree.fetch("children").each do |node|
