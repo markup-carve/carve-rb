@@ -260,14 +260,17 @@ class NativeHostTest < Minitest::Test
                                                  transforms: [->(view) { view }])
   end
 
-  def test_callback_stays_alive_during_gc_and_drops_after_render
+  def render_with_weak_callback
     callback = ->(_node) { GC.start; "<aside>alive</aside>" }
-    reference = WeakRef.new(callback)
-    assert_equal "<aside>alive</aside>", Carve.render_with_host("", tree: note_tree,
-                     renderers: { "ex.note" => callback }).fetch("html")
-    assert reference.weakref_alive?
-    callback = nil
-    GC.start
-    refute reference.weakref_alive?
+    html = Carve.render_with_host("", tree: note_tree, renderers: { "ex.note" => callback }).fetch("html")
+    [html, WeakRef.new(callback)]
+  end
+
+  def test_callback_stays_alive_during_gc_and_drops_after_render
+    html, reference = render_with_weak_callback
+    assert_equal "<aside>alive</aside>", html
+    # Ruby 3.2's conservative stack scan can keep a stale copy for one GC; a binding that keeps the callback fails every try.
+    collected = 5.times.any? { GC.start(full_mark: true, immediate_sweep: true); !reference.weakref_alive? }
+    assert collected, "the native host still references the renderer callback after render"
   end
 end
