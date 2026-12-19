@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-19
+
+The Ruby gem builds on Carve 0.2.3: code and div openers take attributes, style lint checks are opt-in, and the native extension picks up a serde_json security fix.
+
+### Fixes
+
+- Rendering with Ruby transforms or renderers accepts `url_policy: {}` as the default deny list, as plain rendering does (#320).
+- The native extension uses serde_json 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (#320).
+- Diagnostics point at the exact source position, HTML import keeps code spans and stanzas inside quotes and list items, and the writer keeps more literal characters (#320).
+
+### Improvements
+
+- Built on carve 0.2.3, code and div fence openers accept attributes, and HTML round trips keep frontmatter (#320).
+- Style lint checks such as `non-descriptive-link-text` are off by default; turn one on with `rules: { "non-descriptive-link-text" => "on" }` (#320).
+
+**Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.2.2...v0.2.3
+
 ## [0.2.2] - 2026-12-15
 
 Ruby imports preserve more content from Markdown and Djot files and give you control over HTML alignment.
