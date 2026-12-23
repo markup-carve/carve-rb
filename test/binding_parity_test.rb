@@ -133,13 +133,21 @@ class BindingParityTest < Minitest::Test
   # unset (local, any other caller) it fails as before.
   DRIFT_VERDICT_FILE = ENV.fetch("CARVE_DRIFT_VERDICT_FILE", nil)
 
+  # One clause case file per lead clause in clause-cases/; specifications up to 0.2.3 hold one clause-cases.json.
+  def self.corpus_files(path)
+    return [path] unless File.basename(path) == "clause-cases.json"
+
+    directory = path.delete_suffix(".json")
+    split = Dir.glob("*.json", base: directory).sort.map { |name| File.join(directory, name) }
+    split.empty? ? [path] : split
+  end
+
   # Every row of a corpus file that states its input as text, as [id, source].
   def self.stated_inputs(path, list)
-    # One clause case file per lead clause in clause-cases/; specifications up to 0.2.3 hold one clause-cases.json.
-    split = Dir.glob("*.json", base: path.delete_suffix(".json")).sort.map { |name| File.join(path.delete_suffix(".json"), name) }
-    rows = (split.empty? ? [path] : split).flat_map do |file|
+    rows = corpus_files(path).flat_map do |file|
       JSON.parse(File.read(file, encoding: "UTF-8"), max_nesting: false).fetch(list)
     end
+    rows = rows.sort_by { |row| row.fetch("id").delete_prefix("CC-").to_i } if list == "cases"
     rows.filter_map { |row| [row.fetch("id"), row["input"]] if row["input"].is_a?(String) }
   end
 
@@ -171,7 +179,7 @@ class BindingParityTest < Minitest::Test
     assert File.directory?(CORPUS), "CARVE_PARITY_CORPUS=#{CORPUS} is not a directory"
     per_file = SOURCES.to_h do |file, list|
       path = File.join(CORPUS, file)
-      assert File.exist?(path) || File.directory?(path.delete_suffix(".json")), "#{path} is missing; CARVE_PARITY_CORPUS must name the spec's spec/0.2/conformance"
+      assert self.class.corpus_files(path).all? { |name| File.exist?(name) }, "#{path} is missing; CARVE_PARITY_CORPUS must name the spec's spec/0.2/conformance"
       [file, self.class.stated_inputs(path, list)]
     end
     per_file.each do |file, rows|

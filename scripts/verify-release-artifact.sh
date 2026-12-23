@@ -62,10 +62,11 @@ else
     --manifest "$REPO_ROOT/ext/carve/Cargo.toml" --lock "$REPO_ROOT/ext/carve/Cargo.lock")"
   # One clause case file per lead clause; specifications up to 0.2.3 hold one clause-cases.json. Both sides are
   # listed, so a file only one of them holds fails below.
-  list_cases() { grep -E '^(examples\.json|clause-cases\.json|clause-cases/[^/]+\.json)$' | sort; }
+  # grep exits 1 without a match, which the check below reports; any other failure ends the script.
+  list_cases() { { grep -E '^(examples\.json|clause-cases\.json|clause-cases/[^/]+\.json)$' || [ $? -eq 1 ]; } | sort; }
   vendored="$(git -C "$CARVE_ENGINE_CHECKOUT" ls-tree -r --name-only "$ENGINE_REV" -- spec-conformance \
-    | sed 's|^spec-conformance/||' | list_cases || true)"
-  checked_out="$(cd "$CARVE_SPEC_CONFORMANCE" && find . -maxdepth 2 -name '*.json' | sed 's|^\./||' | list_cases || true)"
+    | sed 's|^spec-conformance/||' | list_cases)"
+  checked_out="$(cd "$CARVE_SPEC_CONFORMANCE" && find . -maxdepth 2 -name '*.json' | sed 's|^\./||' | list_cases)"
   case "$checked_out" in
     *clause-cases*examples.json*) ;;
     *) echo "::error::$CARVE_SPEC_CONFORMANCE holds no examples.json or no clause cases." >&2; exit 1 ;;

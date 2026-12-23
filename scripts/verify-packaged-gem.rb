@@ -203,7 +203,7 @@ class PackagedGemTest < Minitest::Test
       files = ["clause-cases.json"] if files.empty?
       files.flat_map do |name|
         JSON.parse(File.read(File.join(CONFORMANCE, name), encoding: "UTF-8"), max_nesting: false).fetch("cases")
-      end
+      end.sort_by { |row| row.fetch("id").delete_prefix("CC-").to_i }
     end
   end
 
