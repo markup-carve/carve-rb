@@ -60,7 +60,17 @@ else
   ENGINE_REV="$(python3 "$REPO_ROOT/scripts/pinned-spec-commit.py" --print engine \
     --engine "$CARVE_ENGINE_CHECKOUT" \
     --manifest "$REPO_ROOT/ext/carve/Cargo.toml" --lock "$REPO_ROOT/ext/carve/Cargo.lock")"
-  for name in examples.json clause-cases.json; do
+  # One clause case file per lead clause; specifications up to 0.2.3 hold one clause-cases.json. Both sides are
+  # listed, so a file only one of them holds fails below.
+  list_cases() { grep -E '^(examples\.json|clause-cases\.json|clause-cases/[^/]+\.json)$' | sort; }
+  vendored="$(git -C "$CARVE_ENGINE_CHECKOUT" ls-tree -r --name-only "$ENGINE_REV" -- spec-conformance \
+    | sed 's|^spec-conformance/||' | list_cases || true)"
+  checked_out="$(cd "$CARVE_SPEC_CONFORMANCE" && find . -maxdepth 2 -name '*.json' | sed 's|^\./||' | list_cases || true)"
+  case "$checked_out" in
+    *clause-cases*examples.json*) ;;
+    *) echo "::error::$CARVE_SPEC_CONFORMANCE holds no examples.json or no clause cases." >&2; exit 1 ;;
+  esac
+  for name in $(printf '%s\n%s\n' "$vendored" "$checked_out" | sort -u); do
     if ! git -C "$CARVE_ENGINE_CHECKOUT" cat-file -e "$ENGINE_REV:spec-conformance/$name" 2>/dev/null; then
       echo "::error::carve-rs ${ENGINE_REV:0:12} has no spec-conformance/$name; it is not a 0.2 engine." >&2
       exit 1

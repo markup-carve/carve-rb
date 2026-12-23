@@ -197,7 +197,14 @@ class PackagedGemTest < Minitest::Test
   end
 
   def clause_cases
-    @clause_cases ||= JSON.parse(File.read(File.join(CONFORMANCE, "clause-cases.json"), encoding: "UTF-8"), max_nesting: false).fetch("cases")
+    # One file per lead clause; specifications up to 0.2.3 hold one clause-cases.json.
+    @clause_cases ||= begin
+      files = Dir.glob("*.json", base: File.join(CONFORMANCE, "clause-cases")).sort.map { |name| File.join("clause-cases", name) }
+      files = ["clause-cases.json"] if files.empty?
+      files.flat_map do |name|
+        JSON.parse(File.read(File.join(CONFORMANCE, name), encoding: "UTF-8"), max_nesting: false).fetch("cases")
+      end
+    end
   end
 
   # The options the parse stage reads; a render example's other options are
