@@ -57,3 +57,42 @@
 # EMPTY IS THE GOAL STATE. An empty file means this gem renders every document
 # in spec main exactly as the spec does, and it is the only state that may be
 # tagged.
+CC-8359 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8362 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8365 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8384 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8387 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8406 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8466 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8467 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8468 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8474 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8502 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8505 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8506 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8515 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8517 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8522 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8523 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8550 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8552 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8554 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8555 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8556 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8597 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8599 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8600 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8617 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8619 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8621 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8622 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8625 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8631 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8633 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8635 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8648 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8649 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8650 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8681 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8682 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
+CC-8698 # undeclared at spec main 9b42af5 on 2026-12-25; the pinned engine carve-lang 0.2.3 predates it
