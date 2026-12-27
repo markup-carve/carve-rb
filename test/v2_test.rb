@@ -451,6 +451,12 @@ class CarveV2Test < Minitest::Test
     end
   end
 
+  def test_patch_operations_take_symbol_values
+    operation = Carve.send(:stringify, [{ op: :add, path: "/children/0", value: { type: :paragraph, children: [] } }])
+    assert_equal [{ "op" => "add", "path" => "/children/0", "value" => { "type" => "paragraph", "children" => [] } }],
+                 operation
+  end
+
   def test_a_supplied_tree_keeps_extension_payloads
     payload = [{ "format" => "json", "value" => { "item" => { "my_key" => 1, "myKey" => 2 } } }]
     tree = { type: "document", ast_version: "3.0",
