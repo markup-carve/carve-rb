@@ -457,6 +457,20 @@ class CarveV2Test < Minitest::Test
                  operation
   end
 
+  def test_patch_operations_convert_each_key_once
+    counts = Hash.new(0)
+    keys = %w[path value].to_h do |name|
+      key = Object.new
+      key.define_singleton_method(:to_s) { counts[name] += 1; name }
+      [name, key]
+    end
+    tree = { type: "document", ast_version: "3.0", children: [] }
+    patch = [{ op: "add", keys["path"] => "/children/0", keys["value"] => { type: "paragraph", children: [] } }]
+    added = Carve.call("applyPatch", tree: tree, patch: patch)
+    assert_equal "paragraph", added.dig("tree", "children", 0, "type")
+    assert_equal({ "path" => 1, "value" => 1 }, counts)
+  end
+
   def test_a_supplied_tree_keeps_extension_payloads
     payload = [{ "format" => "json", "value" => { "item" => { "my_key" => 1, "myKey" => 2 } } }]
     tree = { type: "document", ast_version: "3.0",
