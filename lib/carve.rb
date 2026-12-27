@@ -409,7 +409,7 @@ module Carve
 
     # The path of a JSON Patch operation says which member holds its value.
     def patch_operation(operation)
-      row = string_keys(operation)
+      row = operation.transform_keys(&:to_s)
       return row unless row.key?("value")
 
       holder = row["path"].to_s.split("/", -1).drop(1).inject(nil) do |free_keys, segment|
