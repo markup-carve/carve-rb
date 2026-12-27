@@ -48,10 +48,12 @@ module Carve
   RENDERER_KEYS = %i[mermaid chart graphviz math].freeze
   # The engine calls that read +source+ only as text; the others also take bytes.
   TEXT_SOURCE_CALLS = %w[importDocument migrateTree].freeze
-  # Members whose keys are the author's own names, not engine fields: the
-  # symbols option, extension props and metadata fields.
-  DATA_MAPS = %w[symbols props fields].freeze
-  private_constant :TEXT_SOURCE_CALLS, :DATA_MAPS
+  # The members with free keys in the engine's AST schema, and the symbols
+  # option. A data map is opaque; a name map holds engine values under names
+  # of the author (+value+ is a map only in a metadata value of kind map).
+  DATA_MAPS = %w[symbols props data vocabulary].freeze
+  NAME_MAPS = %w[slots fields value].freeze
+  private_constant :TEXT_SOURCE_CALLS, :DATA_MAPS, :NAME_MAPS
 
   class << self
     # C2-T-010. A public escape hatch for every 0.2 call and option.
@@ -388,16 +390,30 @@ module Carve
     def stringify(value)
       case value
       when Hash
-        value.each_with_object({}) do |(k, v), out|
-          name = camel(k)
-          out[name] = if DATA_MAPS.include?(name) then string_keys(v)
-                      elsif name == "slots" && v.is_a?(Hash) then v.to_h { |slot, nodes| [slot.to_s, stringify(nodes)] }
-                      else stringify(v)
-                      end
-        end
+        return patch_operation(value) if value.key?("op") || value.key?(:op)
+
+        value.each_with_object({}) { |(k, v), out| out[camel(k)] = stringify_member(camel(k), v) }
       when Array then value.map { |entry| stringify(entry) }
       when Symbol then value.to_s
       else value
+      end
+    end
+
+    def stringify_member(name, value)
+      return string_keys(value) if DATA_MAPS.include?(name)
+      return value.to_h { |key, entry| [key.to_s, stringify(entry)] } if NAME_MAPS.include?(name) && value.is_a?(Hash)
+
+      stringify(value)
+    end
+
+    # The path of a JSON Patch operation says what its value is a member of.
+    def patch_operation(operation)
+      row = operation.transform_keys(&:to_s)
+      path = row["path"].to_s.split("/")
+      row.to_h do |key, value|
+        next [key, string_keys(value)] unless key == "value"
+
+        [key, path.intersect?(DATA_MAPS) ? string_keys(value) : stringify_member(path.last, value)]
       end
     end
 

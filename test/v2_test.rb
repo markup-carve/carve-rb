@@ -398,6 +398,43 @@ class CarveV2Test < Minitest::Test
                  note.dig("slots", "my_slot", 0, "children", 0, "attrs"))
   end
 
+  def test_a_supplied_tree_keeps_opaque_data_and_metadata_names
+    link = { type: "link", href: "#a", children: [{ type: "text", value: "x" }],
+             attrs: { key_values: [["my_attr", "1"]] } }
+    tree = { type: "document", ast_version: "3.0",
+             extensions: [{ name: "ex.note", version: "1", required: false, slots: [] }],
+             metadata: { fields: { my_field: { kind: "inlines", value: [link] },
+                                   my_map: { kind: "map", value: { a_b: { kind: "string", value: "y" } } } } },
+             children: [{ type: "paragraph", children: [{ type: "text", value: "x" }],
+                          data: { "ex.note" => { my_key: 1, myKey: 2 } } }] }
+    encoded = JSON.parse(Carve.call("encodeTree", tree: tree).fetch("json"))
+    assert_equal({ "ex.note" => { "my_key" => 1, "myKey" => 2 } }, encoded.dig("children", 0, "data"))
+    fields = encoded.dig("metadata", "fields")
+    assert_equal({ "keyValues" => [["my_attr", "1"]] }, fields.dig("my_field", "value", 0, "attrs"))
+    assert_equal ["a_b"], fields.dig("my_map", "value").keys
+  end
+
+  def test_tree_patches_round_trip_author_names
+    tree = lambda do |props, fields|
+      { "type" => "document", "astVersion" => "3.0", "metadata" => { "fields" => fields },
+        "extensions" => [{ "name" => "ex.note", "version" => "1", "required" => false, "slots" => [] }],
+        "children" => [{ "type" => "block_extension", "name" => "ex.note", "version" => "1",
+                         "props" => props, "children" => [], "fallback" => [] }] }
+    end
+    text = { "kind" => "string", "value" => "x" }
+    before = tree.call({ "x" => 1 }, { "a" => text })
+    after = tree.call({ "x" => 1, "item" => { "my_key" => 1 } },
+                      { "a" => text, "my_map" => { "kind" => "map", "value" => { "b_c" => text } } })
+    patch = Carve.call("diffTree", a: before, b: after).fetch("patch")
+    assert_equal after, Carve.call("applyPatch", tree: before, patch: patch).fetch("tree")
+    reversible = Carve.call("createReversibleTreePatch", a: before, b: after).fetch("patch")
+    assert_equal after, Carve.call("applyReversibleTreePatch", tree: before, patch: reversible,
+                                                               direction: "forward").fetch("tree")
+    node = { type: "heading", level: 1, children: [], attrs: { key_values: [["my_attr", "1"]] } }
+    added = Carve.call("applyPatch", tree: before, patch: [{ op: "add", path: "/children/1", value: node }])
+    assert_equal [["my_attr", "1"]], added.dig("tree", "children", 1, "attrs", "keyValues")
+  end
+
   def test_request_fields_take_snake_case_names
     result = Carve.call("render", source: "Hi", host: { limits: { snippet_depth: 10 } })
     assert_equal "<p>Hi</p>", result.fetch("html")
