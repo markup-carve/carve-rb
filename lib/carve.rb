@@ -49,11 +49,11 @@ module Carve
   # The engine calls that read +source+ only as text; the others also take bytes.
   TEXT_SOURCE_CALLS = %w[importDocument migrateTree].freeze
   # The members with free keys in the engine's AST schema, and the symbols
-  # option. A data map is opaque; a name map holds engine values under names
-  # of the author (+value+ is a map only in a metadata value of kind map).
-  DATA_MAPS = %w[symbols props data vocabulary].freeze
-  NAME_MAPS = %w[slots fields value].freeze
-  private_constant :TEXT_SOURCE_CALLS, :DATA_MAPS, :NAME_MAPS
+  # option. The content of a :data member is opaque; a :names member holds
+  # engine values under names of the author (+value+ only where it is a map).
+  FREE_KEYS = { "symbols" => :data, "props" => :data, "data" => :data, "payload" => :data, "vocabulary" => :data,
+                "slots" => :names, "fields" => :names, "value" => :names }.freeze
+  private_constant :TEXT_SOURCE_CALLS, :FREE_KEYS
 
   class << self
     # C2-T-010. A public escape hatch for every 0.2 call and option.
@@ -384,37 +384,42 @@ module Carve
     end
 
     def camel(key)
-      key.to_s.gsub(/_([a-z])/) { Regexp.last_match(1).upcase }
+      name = key.is_a?(Symbol) ? key.name : key.to_s
+      name.include?("_") ? name.gsub(/_([a-z])/) { Regexp.last_match(1).upcase } : name
     end
 
-    def stringify(value)
+    # +free_keys+ is the FREE_KEYS entry of the member that holds +value+.
+    def stringify(value, free_keys = nil)
+      return string_keys(value) if free_keys == :data
+
       case value
       when Hash
+        return value.to_h { |name, entry| [name.to_s, stringify(entry)] } if free_keys == :names
         return patch_operation(value) if value.key?("op") || value.key?(:op)
 
-        value.each_with_object({}) { |(k, v), out| out[camel(k)] = stringify_member(camel(k), v) }
+        value.each_with_object({}) do |(key, entry), out|
+          name = camel(key)
+          out[name] = stringify(entry, FREE_KEYS[name])
+        end
       when Array then value.map { |entry| stringify(entry) }
       when Symbol then value.to_s
       else value
       end
     end
 
-    def stringify_member(name, value)
-      return string_keys(value) if DATA_MAPS.include?(name)
-      return value.to_h { |key, entry| [key.to_s, stringify(entry)] } if NAME_MAPS.include?(name) && value.is_a?(Hash)
-
-      stringify(value)
-    end
-
-    # The path of a JSON Patch operation says what its value is a member of.
+    # The path of a JSON Patch operation says which member holds its value.
     def patch_operation(operation)
-      row = operation.transform_keys(&:to_s)
-      path = row["path"].to_s.split("/")
-      row.to_h do |key, value|
-        next [key, string_keys(value)] unless key == "value"
+      row = string_keys(operation)
+      return row unless row.key?("value")
 
-        [key, path.intersect?(DATA_MAPS) ? string_keys(value) : stringify_member(path.last, value)]
+      holder = row["path"].to_s.split("/", -1).drop(1).inject(nil) do |free_keys, segment|
+        case free_keys
+        when :data then :data
+        when :names then nil
+        else FREE_KEYS[segment]
+        end
       end
+      row.merge("value" => stringify(row["value"], holder))
     end
 
     # String keys and values without a change of spelling.

@@ -435,6 +435,31 @@ class CarveV2Test < Minitest::Test
     assert_equal [["my_attr", "1"]], added.dig("tree", "children", 1, "attrs", "keyValues")
   end
 
+  def test_patch_paths_tell_author_names_from_engine_members
+    text = { "kind" => "string", "value" => "x" }
+    doc = ->(fields) { { "type" => "document", "astVersion" => "3.0", "metadata" => { "fields" => fields }, "children" => [] } }
+    before = doc.call({ "a" => text })
+    %w[plain symbols vocabulary payload value slots fields].each do |name|
+      link = { type: "link", href: "#a", children: [{ type: "text", value: "x" }], attrs: { key_values: [["k", "1"]] } }
+      patch = [{ op: "add", path: "/metadata/fields/#{name}", value: { kind: "inlines", value: [link] } }]
+      added = Carve.call("applyPatch", tree: before, patch: patch).dig("tree", "metadata", "fields", name)
+      assert_equal [["k", "1"]], added.dig("value", 0, "attrs", "keyValues")
+
+      after = doc.call({ "a" => text, name => { "kind" => "map", "value" => { "b_c" => text } } })
+      patch = Carve.call("diffTree", a: before, b: after).fetch("patch")
+      assert_equal after, Carve.call("applyPatch", tree: before, patch: patch).fetch("tree")
+    end
+  end
+
+  def test_a_supplied_tree_keeps_extension_payloads
+    payload = [{ "format" => "json", "value" => { "item" => { "my_key" => 1, "myKey" => 2 } } }]
+    tree = { type: "document", ast_version: "3.0",
+             extensions: [{ name: "ex.note", version: "1", required: false, slots: [] }],
+             children: [{ type: "block_extension", name: "ex.note", version: "1",
+                          payload: payload, children: [], fallback: [] }] }
+    assert_equal payload, JSON.parse(Carve.call("encodeTree", tree: tree).fetch("json")).dig("children", 0, "payload")
+  end
+
   def test_request_fields_take_snake_case_names
     result = Carve.call("render", source: "Hi", host: { limits: { snippet_depth: 10 } })
     assert_equal "<p>Hi</p>", result.fetch("html")
