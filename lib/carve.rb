@@ -46,6 +46,9 @@ module Carve
   ].freeze
   MODES = %i[interactive static].freeze
   RENDERER_KEYS = %i[mermaid chart graphviz math].freeze
+  # The engine calls that read +source+ only as text; the others also take bytes.
+  TEXT_SOURCE_CALLS = %w[importDocument migrateTree].freeze
+  private_constant :TEXT_SOURCE_CALLS
 
   class << self
     # C2-T-010. A public escape hatch for every 0.2 call and option.
@@ -57,7 +60,7 @@ module Carve
     def parse(source, **options)
       positions = options.delete(:positions)
       fields = positions.nil? ? {} : { positions: positions }
-      if options.empty? && positions != false
+      if options.empty? && positions != false && source_utf8(source).valid_encoding?
         tree_json = _parse_json(source_text(source))
         return JSON.parse(tree_json, max_nesting: false, symbolize_names: true) unless tree_json.empty?
       end
@@ -77,10 +80,10 @@ module Carve
     # recursive allocation of the entire tree.
     def call_response(name, source, options, fields, symbolize_names:)
       request = { "call" => name.to_s }
-      request["source"] = source_text(source) unless source.nil?
-      request["options"] = stringify(options) unless options.empty?
-      fields.each { |key, value| request[camel(key)] = stringify(value) }
-      response = JSON.parse(_call_json(JSON.generate(request)), max_nesting: false,
+      request.merge!(source_fields(name, source)) unless source.nil?
+      request["options"] = option_names(options) unless options.empty?
+      fields.each { |key, value| request[camel(key)] = string_keys(value) }
+      response = JSON.parse(_call_json(JSON.generate(request, max_nesting: false)), max_nesting: false,
                             symbolize_names: symbolize_names)
       key = symbolize_names ? :error : "error"
       if (row = response[key])
@@ -103,7 +106,7 @@ module Carve
         raise ExtensionUnavailable, "standard extension callbacks are not selected by the JSON options (C2-T-010)"
       end
       if (renderers && renderers.values.any? { |value| value.respond_to?(:call) || value.is_a?(Hash) }) || (transforms && !transforms.empty?)
-        config[:symbols] = stringify(symbols) if symbols
+        config[:symbols] = symbols if symbols
         config[:profile] = profile.to_s if profile
         config[:urlPolicy] = stringify(url_policy) if url_policy
         config[:extensions] = Array(extensions).map(&:to_s) if extensions
@@ -113,7 +116,7 @@ module Carve
       config.merge!(extension_options(extensions, renderers))
       config[:mode] = mode.to_s if mode
       config[:profile] = profile.to_s if profile
-      config[:symbols] = stringify(symbols) if symbols
+      config[:symbols] = symbols if symbols
       config[:urlPolicy] = stringify(url_policy) if url_policy
       call("render", source: source, options: config).fetch("html")
     end
@@ -127,7 +130,7 @@ module Carve
       names = []
       callbacks = []
       standard = {}
-      declared = tree.nil? ? [] : Array(stringify(tree)["extensions"])
+      declared = tree.nil? ? [] : Array(string_keys(tree)["extensions"])
       (renderers || {}).each do |name, renderer|
         if renderer.to_s == "standard" && (renderer.is_a?(String) || renderer.is_a?(Symbol))
           standard[name.to_s] = "standard"
@@ -148,9 +151,9 @@ module Carve
       transforms.each do |callback|
         raise ExtensionUnavailable, "transform must respond to call" unless callback.respond_to?(:call)
       end
-      tree_json = tree.nil? ? nil : JSON.generate(stringify(tree))
+      tree_json = tree.nil? ? nil : JSON.generate(string_keys(tree), max_nesting: false)
       host_options = standard.empty? ? options : options.merge(renderers: standard)
-      JSON.parse(_render_host(source_text(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms), max_nesting: false)
+      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(option_names(host_options)), names, callbacks, transforms), max_nesting: false)
     end
 
     def render_with_diagnostics(source, **options)
@@ -174,7 +177,7 @@ module Carve
     end
 
     def write(source, target:, **options)
-      tree = call("parse", source: source).fetch("tree")
+      tree = call("parse", source: source, options: options.slice(:extensions)).fetch("tree")
       call("write", options: options, tree: tree, target: target.to_s).fetch("output")
     end
 
@@ -203,13 +206,10 @@ module Carve
              platforms: nil, max_depth: nil, max_bytes: nil,
              max_resolver_calls: nil, max_warnings: nil, caption_hints: false,
              upgrade: false)
-      unless Array(extensions).empty?
-        raise ExtensionUnavailable, "0.2 lint takes no extensions; its options are rules, platforms and includes (C2-W-109)"
-      end
       unsupported = { max_resolver_calls: max_resolver_calls, max_warnings: max_warnings,
                       caption_hints: caption_hints ? true : nil }.compact
       raise ArgumentError, "0.2 lint does not accept #{unsupported.keys.join(', ')}" unless unsupported.empty?
-      opts = {}
+      opts = extension_options(extensions, nil)
       opts[:rules] = stringify(rules) if rules
       opts[:platforms] = platforms if platforms
       opts[:includes] = include_options(root, source_path, max_depth, max_bytes) if root
@@ -230,7 +230,7 @@ module Carve
                              rawHtml: raw_html && safe != true, sections: sections)
       config.merge!(extension_options(extensions, renderers))
       config[:mode] = mode.to_s if mode
-      config[:symbols] = stringify(symbols) if symbols
+      config[:symbols] = symbols if symbols
       config[:profile] = profile.to_s if profile
       config[:urlPolicy] = stringify(url_policy) if url_policy
       parse_config = { includes: config.fetch(:includes) }
@@ -238,7 +238,10 @@ module Carve
       # Any other core option goes to the stage that makes the value, so the
       # engine accepts or refuses it as it does on the plain entry points.
       parse_config = options.merge(parse_config) if target.to_s == "ast"
-      parsed = call("parseWithDiagnostics", source: source, options: parse_config)
+      # positions is a field of the parse request, not one of its options.
+      positions = target.to_s == "ast" ? parse_config.delete(:positions) : nil
+      fields = positions.nil? ? {} : { positions: positions }
+      parsed = call("parseWithDiagnostics", source: source, options: parse_config, **fields)
       tree = parsed.fetch("tree")
       if target.to_s == "html"
         rendered = call("renderWithDiagnostics", source: source, options: config)
@@ -250,10 +253,13 @@ module Carve
         diagnostics = parsed.fetch("diagnostics")
         suppressed = parsed.fetch("suppressedDiagnostics")
       else
-        written = call("write", options: options, tree: tree, target: target.to_s)
+        write_config = options.dup
+        # Carve source keeps its destinations, and that writer refuses the option.
+        write_config[:urlPolicy] = config[:urlPolicy] if url_policy && target.to_s != "carve"
+        written = call("write", options: write_config, tree: tree, target: target.to_s)
         value = written.fetch("output")
-        diagnostics = written.fetch("diagnostics")
-        suppressed = 0
+        diagnostics = parsed.fetch("diagnostics") + written.fetch("diagnostics")
+        suppressed = parsed.fetch("suppressedDiagnostics")
       end
       file_id = Pathname.new(source_path.to_s).relative_path_from(Pathname.new(root.to_s)).to_s
       dependencies = call("includeDependencies", tree: tree, file: file_id).fetch("dependencies")
@@ -349,8 +355,27 @@ module Carve
       result
     end
 
+    # The source tagged as UTF-8. Bytes without a text encoding (File.binread,
+    # or File.read under LANG=C) are UTF-8, possibly ill-formed (C2-B-218).
+    def source_utf8(source)
+      text = source.to_s
+      case text.encoding
+      when Encoding::UTF_8 then text
+      when Encoding::BINARY, Encoding::US_ASCII then text.dup.force_encoding(Encoding::UTF_8)
+      else text.encode("UTF-8", invalid: :replace, undef: :replace, replace: "\uFFFD")
+      end
+    end
+
     def source_text(source)
-      source.to_s.encode("UTF-8", invalid: :replace, undef: :replace, replace: "\uFFFD")
+      source_utf8(source).scrub("\uFFFD")
+    end
+
+    # Ill-formed UTF-8 goes as bytes, so offsets count the original source.
+    def source_fields(name, source)
+      text = source_utf8(source)
+      return { "sourceBytes" => text.bytes } unless text.valid_encoding? || TEXT_SOURCE_CALLS.include?(name.to_s)
+
+      { "source" => text.scrub("\uFFFD") }
     end
 
     def camel(key)
@@ -361,6 +386,26 @@ module Carve
       case value
       when Hash then value.each_with_object({}) { |(k, v), out| out[camel(k)] = stringify(v) }
       when Array then value.map { |entry| stringify(entry) }
+      when Symbol then value.to_s
+      else value
+      end
+    end
+
+    # Option names in the engine's spelling. The keys of symbols: are the
+    # document's own names and stay as written.
+    def option_names(options)
+      options.each_with_object({}) do |(key, value), out|
+        name = camel(key)
+        out[name] = name == "symbols" ? string_keys(value) : stringify(value)
+      end
+    end
+
+    # String keys and values without a change of spelling, for trees and maps
+    # whose keys are data.
+    def string_keys(value)
+      case value
+      when Hash then value.each_with_object({}) { |(k, v), out| out[k.to_s] = string_keys(v) }
+      when Array then value.map { |entry| string_keys(entry) }
       when Symbol then value.to_s
       else value
       end

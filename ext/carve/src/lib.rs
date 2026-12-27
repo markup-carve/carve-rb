@@ -5,7 +5,7 @@
 mod host;
 mod host_options;
 
-use magnus::{function, prelude::*, Error, RArray, Ruby, Value};
+use magnus::{function, prelude::*, Error, RArray, RString, Ruby, Value};
 use std::any::Any;
 use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
@@ -90,13 +90,15 @@ fn g_panic_probe() -> Result<String, Error> {
 }
 
 fn g_render_host(
-    source: String,
+    source: RString,
     tree_json: Option<String>,
     options_json: String,
     renderer_names: RArray,
     renderer_callbacks: RArray,
     transform_callbacks: RArray,
 ) -> Result<String, Error> {
+    // SAFETY: the slice is copied before any other Ruby code can run.
+    let source = unsafe { source.as_slice() }.to_vec();
     guard(|| {
         host::render_host(
             source,

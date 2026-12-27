@@ -334,7 +334,112 @@ class CarveV2Test < Minitest::Test
       Carve.to_html("Hi", extensions: ["carve.tabs"], renderers: { "carve.tabs" => ->(node) { node } })
     end
     assert_raises(Carve::ExtensionUnavailable) { Carve.register_extension({}) }
-    assert_raises(Carve::ExtensionUnavailable) { Carve.lint("Hi", extensions: ["carve.tabs"]) }
+    assert_raises(Carve::EngineError) { Carve.lint("Hi", extensions: ["no.such"]) }
+  end
+
+  def test_lint_reads_the_selected_extensions_c2_x_079
+    assert_equal "broken-fragment-link", Carve.lint("[x](#missing)\n").first.fetch(:code)
+    assert_empty Carve.lint("[x](#missing)\n", extensions: ["carve.tabs"])
+  end
+
+  def test_source_without_a_text_encoding_is_utf8_c2_b_218
+    text = "é😀 [x](#m)"
+    [text.b, text.dup.force_encoding("US-ASCII")].each do |source|
+      assert_equal Carve.to_html(text), Carve.to_html(source)
+      assert_equal Carve.parse(text), Carve.parse(source)
+      assert_equal Carve.lint(text), Carve.lint(source)
+      assert_equal Carve.to_carve(text), Carve.to_carve(source)
+      assert_equal Carve.from_markdown(text), Carve.from_markdown(source)
+    end
+    assert_equal "<p>é</p>", Carve.to_html("é".encode("ISO-8859-1"))
+  end
+
+  def test_ill_formed_source_keeps_offsets_of_the_original_bytes_c2_b_218
+    ["a\xFFb", "a\xFFb".b].each do |source|
+      assert_equal "<p>a\uFFFDb</p>", Carve.to_html(source)
+      tree = Carve.parse(source)
+      assert_equal 3, tree.fetch(:srcByteLength)
+      assert_equal 3, tree.dig(:children, 0, :pos, :endOffset)
+      assert_equal "a\uFFFDb\n", Carve.from_markdown(source).fetch("source")
+    end
+  end
+
+  def test_trees_deeper_than_the_ruby_json_default_c2_a_171
+    [50, 200].each do |depth|
+      source = "#{'> ' * depth}deep\n"
+      assert_equal source, Carve.to_markdown(source)
+      tree = Carve.parse(source)
+      json = Carve.call("encodeTree", tree: tree).fetch("json")
+      assert_equal tree, JSON.parse(json, max_nesting: false, symbolize_names: true)
+    end
+  end
+
+  def test_symbol_names_are_not_option_names_c2_h_101
+    symbols = { foo_bar: "ME", "fooBar" => "you" }
+    source = ":foo_bar: :fooBar:"
+    assert_equal "<p>ME you</p>", Carve.to_html(source, symbols: symbols)
+    assert_equal "<p>ME you</p>", Carve.render_with_diagnostics(source, symbols: symbols).fetch(:html)
+    result = Carve.to_html_with_includes(source, root: Dir.pwd, source_path: File.join(Dir.pwd, "page.crv"),
+                                                 symbols: symbols)
+    assert_equal "<p>ME you</p>", result.fetch(:value)
+  end
+
+  def test_a_supplied_tree_keeps_its_extension_props
+    tree = { type: "document", astVersion: "3.0",
+             extensions: [{ name: "ex.note", version: "1", required: false, slots: [] }],
+             children: [{ type: "block_extension", name: "ex.note", version: "1",
+                          props: { foo_bar: 1 }, children: [], fallback: [] }] }
+    json = Carve.call("encodeTree", tree: tree).fetch("json")
+    assert_equal({ "foo_bar" => 1 }, JSON.parse(json).dig("children", 0, "props"))
+  end
+
+  def test_write_parses_with_the_selected_extensions
+    options = { extensions: ["carve.wiki"] }
+    assert_equal Carve.to_html(":wiki[Page]", **options), Carve.write(":wiki[Page]", target: :html, **options)
+  end
+
+  def test_include_exports_apply_the_url_policy
+    source = "[x](http://x)"
+    paths = { root: Dir.pwd, source_path: File.join(Dir.pwd, "page.crv") }
+    policy = { url_policy: { allow: ["https"] } }
+    %i[markdown plain ansi].each do |target|
+      assert_equal Carve.write(source, target: target, **policy),
+                   Carve.render_with_includes(source, target: target, **paths, **policy).fetch(:value)
+    end
+    assert_equal "[x]()\n", Carve.render_with_includes(source, target: :markdown, **paths, **policy).fetch(:value)
+    error = assert_raises(Carve::EngineError) do
+      Carve.render_with_includes(source, target: :markdown, strict_losses: true, **paths, **policy)
+    end
+    assert_match(/destination-denied/, error.message)
+    assert_equal "#{source}\n", Carve.render_with_includes(source, target: :carve, **paths, **policy).fetch(:value)
+  end
+
+  def test_include_exports_keep_the_expansion_diagnostics
+    Dir.mktmpdir("carve-rb-v2-") do |root|
+      page = File.join(root, "page.crv")
+      File.write(File.join(root, "child.crv"), "Child text.")
+      %i[carve markdown plain ansi].each do |target|
+        result = Carve.render_with_includes("{{ child.crv }}", root: root, source_path: page,
+                                                               target: target, max_bytes: 1)
+        assert_includes result.fetch(:warnings).map { |row| row.fetch(:code) }, "include-budget"
+      end
+    end
+  end
+
+  def test_include_parse_takes_the_positions_option
+    paths = { root: Dir.pwd, source_path: File.join(Dir.pwd, "page.crv") }
+    refute Carve.parse_with_includes("# Hi", **paths, positions: false).dig(:value, :children, 0).key?(:pos)
+    [true, nil].each do |positions|
+      assert Carve.parse_with_includes("# Hi", **paths, positions: positions).dig(:value, :children, 0).key?(:pos)
+    end
+  end
+
+  def test_the_gem_packages_the_docs_its_readme_links
+    root = File.expand_path("..", __dir__)
+    files = Dir.chdir(root) { Gem::Specification.load("carve.gemspec").files }
+    links = File.read(File.join(root, "README.md"), encoding: "UTF-8").scan(%r{\]\((docs/[^)#]+)}).flatten
+    refute_empty links
+    assert_empty links - files
   end
 
   def test_unresolved_include_loss_names_its_file
