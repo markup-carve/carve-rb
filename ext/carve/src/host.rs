@@ -513,6 +513,7 @@ fn enable_standard_extensions(
 
 /// Each BoxValue roots its callable for the complete synchronous render.
 /// Opaque handles in the trait wrappers are accessed only with Ruby's GVL.
+/// `refuse_losses` returns the HTML alone, so a loss under `strictLosses` is an error.
 pub(super) fn render_host(
     source: Vec<u8>,
     tree_json: Option<String>,
@@ -520,6 +521,7 @@ pub(super) fn render_host(
     renderer_names: RArray,
     renderer_callbacks: RArray,
     transform_callbacks: RArray,
+    refuse_losses: bool,
 ) -> Result<String, Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
     let tree = tree_json
@@ -540,6 +542,14 @@ pub(super) fn render_host(
     enable_standard_extensions(&mut host, &options, &ruby)?;
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
+    if refuse_losses {
+        let html = match &tree {
+            Some(tree) => host.render_tree(tree, &opts),
+            None => host.render(&source, &opts),
+        }
+        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+        return Ok(serde_json::json!({ "html": html }).to_string());
+    }
     let rendered = if let Some(tree) = tree {
         host.render_tree_with_diagnostics(&tree, &opts)
     } else {

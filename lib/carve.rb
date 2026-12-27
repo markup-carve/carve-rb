@@ -116,7 +116,7 @@ module Carve
         config[:urlPolicy] = stringify(url_policy) if url_policy
         config[:extensions] = Array(extensions).map(&:to_s) if extensions
         config[:mode] = mode.to_s if mode
-        return render_with_host(source, options: config, renderers: renderers, transforms: transforms).fetch("html")
+        return host_response(source, nil, config, renderers, transforms, refuse_losses: true).fetch("html")
       end
       config.merge!(extension_options(extensions, renderers))
       config[:mode] = mode.to_s if mode
@@ -132,6 +132,14 @@ module Carve
     # :interactive and :static callables. A transform receives a mutable
     # JSON-shaped resolved document and returns a document.
     def render_with_host(source = "", tree: nil, options: {}, renderers: nil, transforms: nil)
+      host_response(source, tree, options, renderers, transforms, refuse_losses: false)
+    end
+
+    private
+
+    # +refuse_losses+ raises for a loss under strict_losses and returns the
+    # HTML alone; otherwise the losses are in the diagnostics.
+    def host_response(source, tree, options, renderers, transforms, refuse_losses:)
       names = []
       callbacks = []
       standard = {}
@@ -158,8 +166,10 @@ module Carve
       end
       tree_json = tree.nil? ? nil : JSON.generate(stringify(tree), max_nesting: false)
       host_options = standard.empty? ? options : options.merge(renderers: standard)
-      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms), max_nesting: false)
+      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms, refuse_losses), max_nesting: false)
     end
+
+    public
 
     def render_with_diagnostics(source, **options)
       symbolize(call("renderWithDiagnostics", source: source, options: options))
