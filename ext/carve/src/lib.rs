@@ -96,6 +96,7 @@ fn g_render_host(
     renderer_names: RArray,
     renderer_callbacks: RArray,
     transform_callbacks: RArray,
+    refuse_losses: bool,
 ) -> Result<String, Error> {
     // SAFETY: the slice is copied before any other Ruby code can run.
     let source = unsafe { source.as_slice() }.to_vec();
@@ -107,6 +108,7 @@ fn g_render_host(
             renderer_names,
             renderer_callbacks,
             transform_callbacks,
+            refuse_losses,
         )
     })?
 }
@@ -118,7 +120,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     module.define_error("EnginePanic", ruby.exception_standard_error())?;
     module.define_singleton_method("_call_json", function!(g_call_json, 1))?;
     module.define_singleton_method("_parse_json", function!(g_parse_json, 1))?;
-    module.define_singleton_method("_render_host", function!(g_render_host, 6))?;
+    module.define_singleton_method("_render_host", function!(g_render_host, 7))?;
     module.define_singleton_method(
         "_select_include_region",
         function!(g_select_include_region, 3),

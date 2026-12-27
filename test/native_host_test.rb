@@ -43,6 +43,23 @@ class NativeHostTest < Minitest::Test
                                                     renderers: { "carve.tabs" => :standard })
   end
 
+  def test_strict_losses_raise_with_callbacks_too
+    source = "[x](javascript:a)"
+    keep = ->(tree) { tree }
+    renderers = { "ex.note" => ->(_node) { "" } }
+    assert_raises(Carve::EngineError) { Carve.to_html(source, strict_losses: true) }
+    [{ transforms: [keep] }, { renderers: renderers }].each do |callbacks|
+      error = assert_raises(ArgumentError) { Carve.to_html(source, strict_losses: true, **callbacks) }
+      assert_match(/destination-denied/, error.message)
+      allowed = { strict_losses: true, allow_losses: ["destination-denied"] }
+      assert_equal Carve.to_html(source), Carve.to_html(source, **allowed, **callbacks)
+      assert_equal Carve.to_html(source), Carve.to_html(source, **callbacks)
+      assert_equal "<p>x</p>", Carve.to_html("x", strict_losses: true, **callbacks)
+    end
+    result = Carve.render_with_host(source, options: { strict_losses: true }, transforms: [keep])
+    assert_equal ["", "destination-denied"], [result.fetch("html"), result.dig("diagnostics", 0, "code")]
+  end
+
   def test_native_host_takes_ill_formed_source_bytes
     offsets = nil
     transform = lambda do |tree|
