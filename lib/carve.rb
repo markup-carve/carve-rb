@@ -48,7 +48,10 @@ module Carve
   RENDERER_KEYS = %i[mermaid chart graphviz math].freeze
   # The engine calls that read +source+ only as text; the others also take bytes.
   TEXT_SOURCE_CALLS = %w[importDocument migrateTree].freeze
-  private_constant :TEXT_SOURCE_CALLS
+  # Members whose keys are the author's own names, not engine fields: the
+  # symbols option, extension props and metadata fields.
+  DATA_MAPS = %w[symbols props fields].freeze
+  private_constant :TEXT_SOURCE_CALLS, :DATA_MAPS
 
   class << self
     # C2-T-010. A public escape hatch for every 0.2 call and option.
@@ -81,8 +84,8 @@ module Carve
     def call_response(name, source, options, fields, symbolize_names:)
       request = { "call" => name.to_s }
       request.merge!(source_fields(name, source)) unless source.nil?
-      request["options"] = option_names(options) unless options.empty?
-      fields.each { |key, value| request[camel(key)] = string_keys(value) }
+      request["options"] = stringify(options) unless options.empty?
+      fields.each { |key, value| request[camel(key)] = stringify(value) }
       response = JSON.parse(_call_json(JSON.generate(request, max_nesting: false)), max_nesting: false,
                             symbolize_names: symbolize_names)
       key = symbolize_names ? :error : "error"
@@ -130,7 +133,7 @@ module Carve
       names = []
       callbacks = []
       standard = {}
-      declared = tree.nil? ? [] : Array(string_keys(tree)["extensions"])
+      declared = tree.nil? ? [] : Array(stringify(tree)["extensions"])
       (renderers || {}).each do |name, renderer|
         if renderer.to_s == "standard" && (renderer.is_a?(String) || renderer.is_a?(Symbol))
           standard[name.to_s] = "standard"
@@ -151,9 +154,9 @@ module Carve
       transforms.each do |callback|
         raise ExtensionUnavailable, "transform must respond to call" unless callback.respond_to?(:call)
       end
-      tree_json = tree.nil? ? nil : JSON.generate(string_keys(tree), max_nesting: false)
+      tree_json = tree.nil? ? nil : JSON.generate(stringify(tree), max_nesting: false)
       host_options = standard.empty? ? options : options.merge(renderers: standard)
-      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(option_names(host_options)), names, callbacks, transforms), max_nesting: false)
+      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms), max_nesting: false)
     end
 
     def render_with_diagnostics(source, **options)
@@ -177,7 +180,7 @@ module Carve
     end
 
     def write(source, target:, **options)
-      tree = call("parse", source: source, options: options.slice(:extensions)).fetch("tree")
+      tree = call("parse", source: source, options: options.slice(:extensions, "extensions")).fetch("tree")
       call("write", options: options, tree: tree, target: target.to_s).fetch("output")
     end
 
@@ -384,24 +387,21 @@ module Carve
 
     def stringify(value)
       case value
-      when Hash then value.each_with_object({}) { |(k, v), out| out[camel(k)] = stringify(v) }
+      when Hash
+        value.each_with_object({}) do |(k, v), out|
+          name = camel(k)
+          out[name] = if DATA_MAPS.include?(name) then string_keys(v)
+                      elsif name == "slots" && v.is_a?(Hash) then v.to_h { |slot, nodes| [slot.to_s, stringify(nodes)] }
+                      else stringify(v)
+                      end
+        end
       when Array then value.map { |entry| stringify(entry) }
       when Symbol then value.to_s
       else value
       end
     end
 
-    # Option names in the engine's spelling. The keys of symbols: are the
-    # document's own names and stay as written.
-    def option_names(options)
-      options.each_with_object({}) do |(key, value), out|
-        name = camel(key)
-        out[name] = name == "symbols" ? string_keys(value) : stringify(value)
-      end
-    end
-
-    # String keys and values without a change of spelling, for trees and maps
-    # whose keys are data.
+    # String keys and values without a change of spelling.
     def string_keys(value)
       case value
       when Hash then value.each_with_object({}) { |(k, v), out| out[k.to_s] = string_keys(v) }

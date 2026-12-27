@@ -385,17 +385,28 @@ class CarveV2Test < Minitest::Test
   end
 
   def test_a_supplied_tree_keeps_its_extension_props
-    tree = { type: "document", astVersion: "3.0",
-             extensions: [{ name: "ex.note", version: "1", required: false, slots: [] }],
+    tree = { type: "document", ast_version: "3.0",
+             extensions: [{ name: "ex.note", version: "1", required: false, slots: ["my_slot"] }],
              children: [{ type: "block_extension", name: "ex.note", version: "1",
-                          props: { foo_bar: 1 }, children: [], fallback: [] }] }
-    json = Carve.call("encodeTree", tree: tree).fetch("json")
-    assert_equal({ "foo_bar" => 1 }, JSON.parse(json).dig("children", 0, "props"))
+                          props: { foo_bar: { a_b: 1 } }, children: [], fallback: [],
+                          slots: { my_slot: [{ type: "paragraph", children: [
+                            { type: "link", href: "#a", children: [{ type: "text", value: "x" }],
+                              attrs: { key_values: [["my_attr", "1"]] } }] }] } }] }
+    note = JSON.parse(Carve.call("encodeTree", tree: tree).fetch("json")).dig("children", 0)
+    assert_equal({ "foo_bar" => { "a_b" => 1 } }, note.fetch("props"))
+    assert_equal({ "keyValues" => [["my_attr", "1"]] },
+                 note.dig("slots", "my_slot", 0, "children", 0, "attrs"))
+  end
+
+  def test_request_fields_take_snake_case_names
+    result = Carve.call("render", source: "Hi", host: { limits: { snippet_depth: 10 } })
+    assert_equal "<p>Hi</p>", result.fetch("html")
   end
 
   def test_write_parses_with_the_selected_extensions
     options = { extensions: ["carve.wiki"] }
     assert_equal Carve.to_html(":wiki[Page]", **options), Carve.write(":wiki[Page]", target: :html, **options)
+    assert_equal "<p>Page</p>", Carve.write(":wiki[Page]", target: :html, **options.transform_keys(&:to_s))
   end
 
   def test_include_exports_apply_the_url_policy
