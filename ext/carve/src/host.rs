@@ -4,6 +4,7 @@ use ::carve::api::{
     Renderer, StandardExtension, Tree, TreeReadOptions,
 };
 use magnus::{
+    kwargs,
     prelude::*,
     value::{BoxValue, Opaque},
     Error, RArray, Ruby, Value,
@@ -20,13 +21,14 @@ fn json_module(ruby: &Ruby) -> Result<Value, Error> {
     ruby.eval("JSON")
 }
 
-fn json_to_ruby(ruby: &Ruby, value: &Json) -> Result<Value, Error> {
-    json_module(ruby)?.funcall("parse", (value.to_string(),))
+// Trees cross as text: a tree nests past the default limits of Ruby's JSON (100)
+// and serde_json (128), and the engine checks the depth itself.
+fn json_to_ruby(ruby: &Ruby, text: &str) -> Result<Value, Error> {
+    json_module(ruby)?.funcall("parse", (text, kwargs!("max_nesting" => false)))
 }
 
-fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<Json, Error> {
-    let text: String = json_module(ruby)?.funcall("generate", (value,))?;
-    serde_json::from_str(&text).map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))
+fn ruby_to_json(ruby: &Ruby, value: Value) -> Result<String, Error> {
+    json_module(ruby)?.funcall("generate", (value, kwargs!("max_nesting" => false)))
 }
 
 struct RubyRenderer {
@@ -39,7 +41,7 @@ struct RubyRenderer {
 struct CachedNode {
     snapshot_count: usize,
     node: api::ast::Node,
-    json: Json,
+    json: String,
 }
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ struct CallbackContext {
     snapshots: Vec<CallbackMetadata>,
 }
 
+#[derive(Default)]
 struct CallbackMetadata {
     declarations: BTreeMap<(String, String), ExtensionDeclaration>,
     resources: BTreeMap<String, api::ast::Resource>,
@@ -190,7 +193,7 @@ impl CallbackContext {
         &self,
         node: &api::ast::Node,
         fallback: &ExtensionDeclaration,
-    ) -> Result<Json, api::Error> {
+    ) -> Result<String, api::Error> {
         let mut last_error = None;
         for metadata in self.snapshots.iter().rev() {
             match renderer_node_json(node, fallback, metadata) {
@@ -201,11 +204,13 @@ impl CallbackContext {
         Err(last_error.unwrap_or_else(|| host_error("no callback metadata")))
     }
 }
+
+/// The JSON of a document that holds only `node`; [`node_of`] picks it out.
 fn renderer_node_json(
     node: &api::ast::Node,
     fallback: &ExtensionDeclaration,
     metadata: &CallbackMetadata,
-) -> Result<Json, api::Error> {
+) -> Result<String, api::Error> {
     let mut document = api::ast::Document::default();
     document.ast_version = "3.0".into();
     let mut owned = node.clone();
@@ -233,8 +238,7 @@ fn renderer_node_json(
             .filter_map(|id| metadata.resources.get(id).cloned())
             .collect(),
     );
-    let inline = matches!(node, api::ast::Node::InlineExtension(_));
-    if inline {
+    if is_inline(node) {
         let mut paragraph = api::ast::Paragraph::default();
         paragraph.children.push(owned);
         document
@@ -247,18 +251,19 @@ fn renderer_node_json(
     let mut read = TreeReadOptions::default();
     read.extensions = &declarations;
     let tree = Tree::try_from_document(&document, &read)?;
-    let encoded: Json = serde_json::from_str(&api::encode_tree(&tree)).map_err(host_error)?;
-    let child = encoded["children"]
-        .get(0)
-        .ok_or_else(|| host_error("missing renderer node"))?;
-    let value = if inline {
-        child["children"]
-            .get(0)
-            .ok_or_else(|| host_error("missing inline renderer node"))?
+    Ok(api::encode_tree(&tree))
+}
+
+fn is_inline(node: &api::ast::Node) -> bool {
+    matches!(node, api::ast::Node::InlineExtension(_))
+}
+
+fn node_of(document: Value, inline: bool) -> Result<Value, Error> {
+    if inline {
+        document.funcall("dig", ("children", 0, "children", 0))
     } else {
-        child
-    };
-    Ok(value.clone())
+        document.funcall("dig", ("children", 0))
+    }
 }
 
 fn add_external_headers(document: &mut api::ast::Document, refs: &NodeRefs) {
@@ -317,7 +322,9 @@ impl Renderer for RubyRenderer {
         };
         drop(cache);
         drop(context);
-        let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
+        let arg = json_to_ruby(&ruby, &value)
+            .and_then(|document| node_of(document, is_inline(node)))
+            .map_err(host_error)?;
         let html: String = callback.funcall("call", (arg,)).map_err(host_error)?;
         Ok(Output::raw(html))
     }
@@ -331,11 +338,10 @@ impl DocumentTransform for RubyTransform {
     fn transform(&self, view: Tree) -> Result<Tree, api::Error> {
         let ruby = unsafe { Ruby::get_unchecked() };
         let callback = ruby.get_inner(self.callback);
-        let value: Json = serde_json::from_str(&api::encode_tree(&view)).map_err(host_error)?;
-        let arg = json_to_ruby(&ruby, &value).map_err(host_error)?;
+        let arg = json_to_ruby(&ruby, &api::encode_tree(&view)).map_err(host_error)?;
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
-        let tree = api::decode_tree(&next.to_string(), &TreeReadOptions::default())?;
+        let tree = api::decode_tree(&next, &TreeReadOptions::default())?;
         let mut context = self.context.lock().map_err(host_error)?;
         context
             .snapshots
@@ -372,7 +378,7 @@ struct HostCallbacks {
 
 impl HostCallbacks {
     fn new(
-        tree_json: Option<&str>,
+        document: Option<&api::ast::Document>,
         renderer_names: RArray,
         renderer_callbacks: RArray,
         transform_callbacks: RArray,
@@ -390,34 +396,10 @@ impl HostCallbacks {
             .chain(transforms)
             .map(BoxValue::new)
             .collect();
-        let tree = tree_json.and_then(|text| serde_json::from_str::<Json>(text).ok());
-        let document = tree
-            .as_ref()
-            .and_then(|value| value.get("document"))
-            .or(tree.as_ref());
-        let declared: BTreeMap<(String, String), ExtensionDeclaration> = tree
-            .as_ref()
-            .and_then(|value| value.get("extensions"))
-            .or_else(|| document.and_then(|value| value.get("extensions")))
-            .cloned()
-            .and_then(|value| serde_json::from_value::<Vec<ExtensionDeclaration>>(value).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|item| ((item.name.clone(), item.version.clone()), item))
-            .collect();
-        let resources = document
-            .as_ref()
-            .and_then(|value| value.get("resources").cloned())
-            .and_then(|value| serde_json::from_value::<Vec<api::ast::Resource>>(value).ok());
+        let metadata = document.map(CallbackMetadata::new).unwrap_or_default();
+        let declared = metadata.declarations.clone();
         let context = Arc::new(Mutex::new(CallbackContext {
-            snapshots: vec![CallbackMetadata {
-                declarations: declared.clone(),
-                resources: resources
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|item| (item.id.clone(), item))
-                    .collect(),
-            }],
+            snapshots: vec![metadata],
         }));
         Ok(Self {
             renderer_names,
@@ -497,6 +479,20 @@ fn enable_standard_extensions(
     options: &Json,
     ruby: &Ruby,
 ) -> Result<(), Error> {
+    let enabled = options.get("extensions").and_then(Json::as_array);
+    for name in options
+        .get("renderers")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flat_map(|map| map.keys())
+    {
+        if !enabled.is_some_and(|list| list.iter().any(|item| item == name)) {
+            return Err(Error::new(
+                ruby.exception_arg_error(),
+                format!("option renderers: {name} is not among the enabled extensions"),
+            ));
+        }
+    }
     if let Some(extensions) = options.get("extensions").and_then(Json::as_array) {
         for name in extensions.iter().filter_map(Json::as_str) {
             let selected = options
@@ -518,7 +514,7 @@ fn enable_standard_extensions(
 /// Each BoxValue roots its callable for the complete synchronous render.
 /// Opaque handles in the trait wrappers are accessed only with Ruby's GVL.
 pub(super) fn render_host(
-    source: String,
+    source: Vec<u8>,
     tree_json: Option<String>,
     options_json: String,
     renderer_names: RArray,
@@ -526,8 +522,12 @@ pub(super) fn render_host(
     transform_callbacks: RArray,
 ) -> Result<String, Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
+    let tree = tree_json
+        .map(|text| api::decode_tree(&text, &TreeReadOptions::default()))
+        .transpose()
+        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
     let callbacks = HostCallbacks::new(
-        tree_json.as_deref(),
+        tree.as_ref().map(Tree::document),
         renderer_names,
         renderer_callbacks,
         transform_callbacks,
@@ -540,12 +540,10 @@ pub(super) fn render_host(
     enable_standard_extensions(&mut host, &options, &ruby)?;
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
-    let rendered = if let Some(text) = tree_json {
-        let tree = api::decode_tree(&text, &TreeReadOptions::default())
-            .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+    let rendered = if let Some(tree) = tree {
         host.render_tree_with_diagnostics(&tree, &opts)
     } else {
-        host.render_with_diagnostics(source.as_str(), &opts)
+        host.render_with_diagnostics(&source, &opts)
     }
     .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
     Ok(serde_json::json!({

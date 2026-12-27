@@ -31,6 +31,47 @@ class NativeHostTest < Minitest::Test
     end
   end
 
+  def test_native_host_refuses_a_renderer_of_a_disabled_extension
+    keep = ->(tree) { tree }
+    ["no.such", "carve.tabs"].each do |name|
+      error = assert_raises(ArgumentError) do
+        Carve.to_html("foo", renderers: { name => :standard }, transforms: [keep])
+      end
+      assert_match(/#{name} is not among the enabled extensions/, error.message)
+    end
+    assert_equal "<p>foo</p>", Carve.to_html("foo", extensions: ["carve.tabs"], transforms: [keep],
+                                                    renderers: { "carve.tabs" => :standard })
+  end
+
+  def test_native_host_takes_ill_formed_source_bytes
+    offsets = nil
+    transform = lambda do |tree|
+      offsets = tree.dig("children", 0, "pos").values_at("startOffset", "endOffset")
+      tree
+    end
+    assert_equal "<p>é\uFFFDb</p>", Carve.to_html("é\xFFb".b, transforms: [transform])
+    assert_equal [0, 4], offsets
+  end
+
+  def test_callbacks_take_trees_deeper_than_the_json_defaults
+    source = "#{'> ' * 200}deep\n"
+    result = Carve.render_with_host(source, transforms: [->(tree) { tree }])
+    assert_empty result.fetch("diagnostics")
+    assert_equal Carve.to_html(source), result.fetch("html")
+
+    tree = note_tree
+    tree["extensions"][0]["slots"] = ["body"]
+    quote = 150.times.inject({ "type" => "paragraph", "children" => [{ "type" => "text", "value" => "deep" }] }) do |child, _|
+      { "type" => "block_quote", "children" => [child] }
+    end
+    tree["children"][0]["fallback"] = [quote]
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.note" => lambda { |node|
+      node.fetch("fallback") == [quote] ? "<aside>#{node.fetch('name')}</aside>" : "changed"
+    } })
+    assert_empty result.fetch("diagnostics")
+    assert_equal "<aside>ex.note</aside>", result.fetch("html")
+  end
+
   def test_heading_permalink_transform
     permalink = lambda do |tree|
       tree.fetch("children").each do |node|
