@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-31
+
+The gem builds on Carve 0.2.4, which can turn tables into charts and caps includes at 1,000 per document. Options and names from Ruby reach the engine unchanged, and source read with `File.binread` keeps its non-ASCII text.
+
+### Breaking
+
+- One expansion reads at most 1,000 includes, refused ones counted too. Past the cap an include stays unexpanded and `include-budget` reports it, so split a document that needs more (markup-carve/carve-rs#6330).
+- `rules:` of `Carve.lint` accepts lint codes only; a parse or render-loss code raises `Carve::EngineError`. Remove such codes (markup-carve/carve-rs#6069).
+- `Carve.write` raises `Carve::EngineError` for an option its target does not read, such as `align_tables:` for HTML. Remove the option the error names (markup-carve/carve-rs#6091).
+
+### Fixes
+
+- Binary and US-ASCII strings, such as the result of `File.binread`, are read as UTF-8. They used to lose every non-ASCII character (#325).
+- Names you choose stay as written: symbols such as `foo_bar`, extension data, slot names and metadata fields in trees and tree patches (#325).
+- Markdown, plain-text and ANSI exports with includes apply `url_policy:`, and `warnings` lists the include diagnostics for every target (#325).
+- `Carve.to_html` with `strict_losses: true` raises for a loss when you pass a callable renderer or a transform. It used to return an empty string (#326).
+- With a callable or a transform, a standard renderer for an extension that is not enabled raises, as it does without callbacks (#325).
+- Deeply nested documents, such as 50 block quotes, no longer fail in writers, tree calls and callbacks (#325).
+- `Carve::EXTENSIONS` also lists `carve.fencedRender.dot`, `carve.fencedRender.puml`, `carve.term` and `carve.indexTerm`, which the engine already enabled by name (#329).
+- The gem contains the `docs/` files its README links to (#325).
+
+### Improvements
+
+- Built on Carve 0.2.4: writing, importing and exporting keep more of a document and report what they cannot keep. Re-check pinned HTML with a straight quote behind a colon or an equals sign, and pinned `Carve.to_carve` output (#330).
+- The `carve.tableChart` extension with its standard renderer writes Chart.js data for a bar, line or pie chart from a pipe table and keeps the table below it. Your page loads Chart.js (#330).
+- `max_count:` lowers the include cap for `Carve.lint` and the include calls (#330).
+- `Carve.lint` reports the separator row of a pasted Markdown table with the new default rule `markdown-table-separator-row` (#330).
+- `Carve.lint` and `Carve.write` read `extensions:`, and `Carve.parse_with_includes` accepts `positions:` (#325).
+- Tree patches convert each key to a string once (#328).
+
+**Full Changelog**: https://github.com/markup-carve/carve-rb/compare/v0.2.3...v0.2.4
+
 ## [0.2.3] - 2026-12-19
 
 The Ruby gem builds on Carve 0.2.3: code and div openers take attributes, style lint checks are opt-in, and the native extension picks up a serde_json security fix.
