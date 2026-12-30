@@ -242,6 +242,20 @@ class CarveV2Test < Minitest::Test
     end
   end
 
+  def test_every_diagram_and_inline_term_extension_is_listed
+    source = "``` dot\na\n```\n\n``` puml\nb\n```\n\n:term[x] :index[y]\n"
+    { "carve.fencedRender.dot" => '<pre class="graphviz" role="img" aria-label="graphviz">a</pre>',
+      "carve.fencedRender.puml" => '<pre class="plantuml" role="img" aria-label="plantuml">b</pre>',
+      "carve.term" => '<span class="term">x</span>',
+      "carve.indexTerm" => '<span class="index-term"></span>' }.each do |name, html|
+      assert_includes Carve::EXTENSIONS, name
+      assert_includes Carve.to_html(source, extensions: [name], renderers: { name => "standard" }), html
+      assert_raises(Carve::ExtensionUnavailable) do
+        Carve.to_html(source, extensions: [name], renderers: { name => ->(_node) { "" } })
+      end
+    end
+  end
+
   def test_heading_shift_is_a_core_render_option
     # carve#6325 (C2-H-208): headingShift replaced the carve.headingLevelShift extension.
     refute_includes Carve::EXTENSIONS, "carve.headingLevelShift"

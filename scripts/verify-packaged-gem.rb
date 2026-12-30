@@ -138,6 +138,16 @@ class PackagedGemTest < Minitest::Test
     end
   end
 
+  # An extension with a `parent` comes with it and has no name of its own to select.
+  def test_the_listed_extensions_cover_the_catalog
+    skip "the drift measurement reads a newer catalog" if ENV["CARVE_CONFORMANCE_UNPINNED"] == "1"
+
+    catalog = JSON.parse(File.read(File.join(CONFORMANCE, "..", "data", "extensions.json"), encoding: "UTF-8"))
+    names = catalog.fetch("extensions").reject { |row| row.key?("parent") }.map { |row| row.fetch("name") }
+    refute_empty names
+    assert_empty names - Carve::EXTENSIONS, "Carve::EXTENSIONS lacks extensions the pinned engine enables by name"
+  end
+
   def test_the_conformance_corpus_selects_cases
     assert File.directory?(CONFORMANCE), "CARVE_SPEC_CONFORMANCE=#{CONFORMANCE} is not a directory"
     refute_empty renders, "the conformance corpus selected no verified render examples"
