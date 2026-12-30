@@ -42,7 +42,7 @@ module Carve
     carve.fencedRender.mermaid carve.fencedRender.plantuml carve.fencedRender.puml carve.fencedRender.vega-lite carve.fencedRender.wavedrom
     carve.glossary carve.imgFence.image carve.imgFence.img carve.index carve.indexTerm carve.inlineFootnotesToParentheses
     carve.listTable carve.mathBlock carve.references carve.semanticSpan carve.smartQuotes
-    carve.spoiler carve.spoilerBlock carve.tabNormalize carve.tabs carve.term carve.wiki
+    carve.spoiler carve.spoilerBlock carve.tableChart carve.tabNormalize carve.tabs carve.term carve.wiki
   ].freeze
   MODES = %i[interactive static].freeze
   RENDERER_KEYS = %i[mermaid chart graphviz math].freeze
@@ -218,7 +218,7 @@ module Carve
     end
 
     def lint(source, extensions: nil, root: nil, source_path: nil, rules: nil,
-             platforms: nil, max_depth: nil, max_bytes: nil,
+             platforms: nil, max_depth: nil, max_bytes: nil, max_count: nil,
              max_resolver_calls: nil, max_warnings: nil, caption_hints: false,
              upgrade: false)
       unsupported = { max_resolver_calls: max_resolver_calls, max_warnings: max_warnings,
@@ -227,7 +227,7 @@ module Carve
       opts = extension_options(extensions, nil)
       opts[:rules] = stringify(rules) if rules
       opts[:platforms] = platforms if platforms
-      opts[:includes] = include_options(root, source_path, max_depth, max_bytes) if root
+      opts[:includes] = include_options(root, source_path, max_depth, max_bytes, max_count) if root
       # The 0.1 migration notices of C2-W-156 report only with upgrade: true.
       opts[:upgrade] = true if upgrade
       symbolize(call("lint", source: source, options: opts).fetch("diagnostics"))
@@ -237,11 +237,11 @@ module Carve
                              extensions: nil, mode: nil, renderers: nil,
                              symbols: nil, safe: nil, raw_html: false,
                              url_policy: nil, profile: nil, sections: true,
-                             max_depth: nil, max_bytes: nil,
+                             max_depth: nil, max_bytes: nil, max_count: nil,
                              max_resolver_calls: nil, max_warnings: nil, **options)
       raise ArgumentError, "0.2 includes does not accept max_resolver_calls or max_warnings" if max_resolver_calls || max_warnings
-      raise ArgumentError, "the include options come from root:, source_path:, max_depth: and max_bytes:" if options.key?(:includes) || options.key?("includes")
-      config = options.merge(includes: include_options(root, source_path, max_depth, max_bytes),
+      raise ArgumentError, "the include options come from root:, source_path:, max_depth:, max_bytes: and max_count:" if options.key?(:includes) || options.key?("includes")
+      config = options.merge(includes: include_options(root, source_path, max_depth, max_bytes, max_count),
                              rawHtml: raw_html && safe != true, sections: sections)
       config.merge!(extension_options(extensions, renderers))
       config[:mode] = mode.to_s if mode
@@ -359,7 +359,7 @@ module Carve
       config
     end
 
-    def include_options(root, source_path, max_depth, max_bytes)
+    def include_options(root, source_path, max_depth, max_bytes, max_count)
       raise ArgumentError, "include root and source path must be absolute" unless
         Pathname.new(root.to_s).absolute? && Pathname.new(source_path.to_s).absolute?
       file_id = Pathname.new(source_path.to_s).relative_path_from(Pathname.new(root.to_s)).to_s
@@ -367,6 +367,7 @@ module Carve
       result = { root: root.to_s, file: file_id }
       result[:depth] = max_depth unless max_depth.nil?
       result[:bytes] = max_bytes unless max_bytes.nil?
+      result[:count] = max_count unless max_count.nil?
       result
     end
 

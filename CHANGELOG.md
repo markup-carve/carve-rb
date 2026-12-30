@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.4] - 2026-12-30
+## [0.2.4] - 2026-12-31
 
-Ruby callers get the options and names they pass through to the engine unchanged, and source read with `File.binread` keeps its non-ASCII text.
+The gem builds on Carve 0.2.4, which can turn tables into charts and caps includes at 1,000 per document. Options and names from Ruby reach the engine unchanged, and source read with `File.binread` keeps its non-ASCII text.
+
+### Breaking
+
+- One expansion reads at most 1,000 includes, refused ones counted too. Past the cap an include stays unexpanded and `include-budget` reports it, so split a document that needs more (markup-carve/carve-rs#6330).
+- `rules:` of `Carve.lint` accepts lint codes only; a parse or render-loss code raises `Carve::EngineError`. Remove such codes (markup-carve/carve-rs#6069).
+- `Carve.write` raises `Carve::EngineError` for an option its target does not read, such as `align_tables:` for HTML. Remove the option the error names (markup-carve/carve-rs#6091).
 
 ### Fixes
 
@@ -24,6 +30,10 @@ Ruby callers get the options and names they pass through to the engine unchanged
 
 ### Improvements
 
+- Built on Carve 0.2.4: writing, importing and exporting keep more of a document and report what they cannot keep. Re-check pinned HTML with a straight quote behind a colon or an equals sign, and pinned `Carve.to_carve` output (#330).
+- The `carve.tableChart` extension with its standard renderer writes Chart.js data for a bar, line or pie chart from a pipe table and keeps the table below it. Your page loads Chart.js (#330).
+- `max_count:` lowers the include cap for `Carve.lint` and the include calls (#330).
+- `Carve.lint` reports the separator row of a pasted Markdown table with the new default rule `markdown-table-separator-row` (#330).
 - `Carve.lint` and `Carve.write` read `extensions:`, and `Carve.parse_with_includes` accepts `positions:` (#325).
 - Tree patches convert each key to a string once (#328).
 

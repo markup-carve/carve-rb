@@ -190,6 +190,33 @@ class CarveV2Test < Minitest::Test
     end
   end
 
+  def test_max_count_lowers_the_include_cap_on_every_path
+    Dir.mktmpdir("carve-rb-v2-") do |root|
+      page = File.join(root, "page.crv")
+      source = "{{ a.crv }}\n\n{{ b.crv }}\n"
+      File.write(page, source)
+      File.write(File.join(root, "a.crv"), "First text.")
+      File.write(File.join(root, "b.crv"), "Second text.")
+      paths = { root: root, source_path: page }
+
+      full = Carve.to_html_with_includes(source, **paths, max_count: 5000)
+      assert_includes full.fetch(:value), "Second text."
+      capped = Carve.to_html_with_includes(source, **paths, max_count: 1)
+      assert_includes capped.fetch(:value), "First text."
+      refute_includes capped.fetch(:value), "Second text."
+      assert_includes capped.fetch(:warnings).map { |row| row.fetch(:code) }, "include-budget"
+      refute_includes Carve.lint(source, **paths).map { |row| row.fetch(:code) }, "include-budget"
+      assert_includes Carve.lint(source, **paths, max_count: 1).map { |row| row.fetch(:code) }, "include-budget"
+
+      includes = { root: root, file: "page.crv", count: 1 }
+      hosted = Carve.to_html(source, includes: includes, transforms: [->(tree) { tree }])
+      assert_equal Carve.to_html(source, includes: includes), hosted
+      assert_raises(ArgumentError) do
+        Carve.to_html(source, includes: includes.merge(count: -1), transforms: [->(tree) { tree }])
+      end
+    end
+  end
+
   def test_source_writer_c2_w_035
     assert_equal "= Hi\n", Carve.to_carve("# Hi")
     assert_equal "= Hi\n", Carve.call("format", source: "# Hi").fetch("source")
@@ -254,6 +281,19 @@ class CarveV2Test < Minitest::Test
         Carve.to_html(source, extensions: [name], renderers: { name => ->(_node) { "" } })
       end
     end
+  end
+
+  def test_table_chart_draws_a_chart_with_and_without_callbacks
+    source = "{chart=bar}\n|= Month |= Sales |\n| Jan | 3 |\n| Feb | 5 |\n"
+    chart = { extensions: ["carve.tableChart"], renderers: { "carve.tableChart" => "standard" } }
+    assert_includes Carve::EXTENSIONS, "carve.tableChart"
+    refute_includes Carve.to_html(source), "chart-figure"
+    html = Carve.to_html(source, **chart)
+    assert_includes html, '{"type":"bar","data":{"labels":["Jan","Feb"],"datasets":[{"label":"Sales","data":[3,5]}]}}'
+    assert_includes html, "<table"
+    # A Ruby callback for an unrelated name selects the native host.
+    unused = { "ex.unused" => ->(_node) { "" } }
+    assert_equal html, Carve.to_html(source, **chart, renderers: chart[:renderers].merge(unused))
   end
 
   def test_heading_shift_is_a_core_render_option

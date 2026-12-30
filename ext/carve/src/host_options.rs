@@ -151,6 +151,12 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
                                 .and_then(|n| usize::try_from(n).ok())
                                 .ok_or("includes.bytes must be a count")?
                         }
+                        "count" => {
+                            resolved.count = value
+                                .as_u64()
+                                .and_then(|n| usize::try_from(n).ok())
+                                .ok_or("includes.count must be a count")?
+                        }
                         _ => return Err(format!("unknown includes field {name}")),
                     }
                 }
