@@ -96,3 +96,10 @@ CC-8650 # undeclared at spec main ddc311a on 2026-12-29; the pinned engine carve
 CC-8681 # undeclared at spec main ddc311a on 2026-12-29; the pinned engine carve-lang 0.2.3 predates it
 CC-8682 # undeclared at spec main ddc311a on 2026-12-29; the pinned engine carve-lang 0.2.3 predates it
 CC-8698 # undeclared at spec main ddc311a on 2026-12-29; the pinned engine carve-lang 0.2.3 predates it
+CC-9561 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9562 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9565 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9575 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9576 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9577 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
+CC-9580 # undeclared at spec main 21eee1a on 2026-12-30; the pinned engine carve-lang 0.2.3 predates it
