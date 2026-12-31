@@ -16,6 +16,7 @@ The gem builds on carve-rs 0.2.5, which can turn tables into charts and caps inc
 - One expansion reads at most 1,000 includes, refused ones counted too. Past the cap an include stays unexpanded and `include-budget` reports it, so split a document that needs more (markup-carve/carve-rs#6330).
 - `rules:` of `Carve.lint` accepts lint codes only; a parse or render-loss code raises `Carve::EngineError`. Remove such codes (markup-carve/carve-rs#6069).
 - `Carve.write` raises `Carve::EngineError` for an option its target does not read, such as `align_tables:` for HTML. Remove the option the error names (markup-carve/carve-rs#6091).
+- Enabling `carve.spoiler` or `carve.spoilerBlock` now enables both, and one without a renderer shows its content without the spoiler wrapper. Select the `standard` renderer for both (markup-carve/carve-rs#6097).
 
 ### Fixes
 
