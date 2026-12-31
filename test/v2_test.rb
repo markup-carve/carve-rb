@@ -252,6 +252,12 @@ class CarveV2Test < Minitest::Test
     assert_equal [], result.fetch("diagnostics")
   end
 
+  def test_html_import_table_with_a_width_gap
+    result = Carve.from_html('<table id="t"><colgroup><col><col style="width:30%"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+    assert_equal "{#t}\n| a | b |\n", result.fetch("source")
+    assert_equal ["field-unspellable"], result.fetch("diagnostics").map { |diagnostic| diagnostic.fetch("code") }
+  end
+
   def test_standard_extensions_c2_x_039
     assert_includes Carve::EXTENSIONS, "carve.tabs"
     source = "::: tabs\n::: tab {title=A}\nx\n:::\n:::\n"
