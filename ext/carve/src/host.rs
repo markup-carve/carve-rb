@@ -81,21 +81,25 @@ impl CallbackContext {
     }
 }
 
-/// The declarations of a tree, or of an envelope and its document.
 #[derive(Default, serde::Deserialize)]
 struct Declared {
     #[serde(default)]
     extensions: Vec<ExtensionDeclaration>,
-    document: Option<Box<Declared>>,
 }
 
-/// The declarations in the JSON of a tree or envelope. A malformed one gives none, and the tree
-/// reader reports its error.
+#[derive(Default, serde::Deserialize)]
+struct Envelope {
+    document: Declared,
+}
+
+/// The declarations in the JSON of a tree, or of an envelope and its document. Each list is read
+/// on its own: a malformed one gives none, and the tree reader reports its error.
 fn declarations(json: &str) -> Vec<ExtensionDeclaration> {
-    let mut declared: Declared = serde_json::from_str(json).unwrap_or_default();
-    let inside = declared.document.take().unwrap_or_default();
-    declared.extensions.extend(inside.extensions);
-    declared.extensions
+    let outer: Declared = serde_json::from_str(json).unwrap_or_default();
+    let inner: Envelope = serde_json::from_str(json).unwrap_or_default();
+    let mut rows = outer.extensions;
+    rows.extend(inner.document.extensions);
+    rows
 }
 
 fn is_inline(node: &api::ast::Node) -> bool {

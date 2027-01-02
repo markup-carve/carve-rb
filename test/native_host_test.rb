@@ -319,6 +319,16 @@ class NativeHostTest < Minitest::Test
     assert_equal(*errors)
   end
 
+  def test_malformed_document_keeps_the_declarations_of_its_envelope
+    partial = required_tree
+    partial["extensions"][0].delete("slots")
+    [[partial, ["/extensions", "invalid-extension"]], ["x", ["/type", "not-a-tree"]]].each do |document, expected|
+      envelope = { "astVersion" => "3.0", "extensions" => required_tree["extensions"], "document" => document }
+      error = assert_raises(Carve::EngineError) { Carve.render_with_host("", tree: envelope, renderers: { "ex.note" => ->(_) { "x" } }) }
+      assert_equal expected, [error.path, error.reason]
+    end
+  end
+
   def test_an_identity_transform_keeps_the_code_block_renderer_result
     fence = "```python\nprint(\"{syntax} {default}\")\n```"
     [[fence, { result: "{default}" }], [fence, { syntax: "python", result: "<i>{syntax}</i>{default}" }],
