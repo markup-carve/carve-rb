@@ -14,12 +14,17 @@ end
 # Ruby facade over the Carve 0.2 engine's public JSON boundary (C2-T-010).
 module Carve
   class EngineError < ArgumentError
-    attr_reader :name, :category, :status
+    # The fields of the engine's error record (C2-T-080), nil where the error has none.
+    attr_reader :name, :category, :status, :path, :reason, :option, :profile, :limit, :from,
+                :diagnostics, :suppressed_diagnostics, :report
 
     def initialize(row)
       @name = row.fetch("name")
       @category = row.fetch("category")
       @status = row.fetch("status")
+      @path, @reason, @option, @profile, @limit, @from, @diagnostics, @suppressed_diagnostics, @report =
+        row.values_at("path", "reason", "option", "profile", "limit", "from", "diagnostics",
+                      "suppressedDiagnostics", "report")
       super(row.fetch("message"))
     end
   end
@@ -42,7 +47,7 @@ module Carve
     carve.fencedRender.mermaid carve.fencedRender.plantuml carve.fencedRender.puml carve.fencedRender.vega-lite carve.fencedRender.wavedrom
     carve.glossary carve.imgFence.image carve.imgFence.img carve.index carve.indexTerm carve.inlineFootnotesToParentheses
     carve.listTable carve.mathBlock carve.references carve.semanticSpan carve.smartQuotes
-    carve.spoiler carve.spoilerBlock carve.tableChart carve.tabNormalize carve.tabs carve.term carve.wiki
+    carve.spoiler carve.spoilerBlock carve.tab carve.tableChart carve.tabNormalize carve.tabs carve.term carve.wiki
   ].freeze
   MODES = %i[interactive static].freeze
   RENDERER_KEYS = %i[mermaid chart graphviz math].freeze
@@ -143,13 +148,15 @@ module Carve
       names = []
       callbacks = []
       standard = {}
-      declared = tree.nil? ? [] : Array(stringify(tree)["extensions"])
+      tree = stringify(tree) unless tree.nil?
+      # An envelope may declare extensions itself, in its document, or in both.
+      declared = [tree, tree.is_a?(Hash) ? tree["document"] : nil].grep(Hash).flat_map { |part| Array(part["extensions"]) }
       (renderers || {}).each do |name, renderer|
         if renderer.to_s == "standard" && (renderer.is_a?(String) || renderer.is_a?(Symbol))
           standard[name.to_s] = "standard"
           next
         end
-        declared_version = declared.find { |row| row["name"] == name.to_s }&.fetch("version", nil)
+        declared_version = declared.find { |row| row.is_a?(Hash) && row["name"] == name.to_s }&.fetch("version", nil)
         version = renderer.is_a?(Hash) ? renderer.fetch(:version, renderer.fetch("version", declared_version || "1")) : (declared_version || "1")
         channels = renderer.is_a?(Hash) ? renderer.reject { |key, _| key.to_s == "version" } : { interactive: renderer, static: renderer }
         channels.each do |channel, callback|
@@ -164,9 +171,12 @@ module Carve
       transforms.each do |callback|
         raise ExtensionUnavailable, "transform must respond to call" unless callback.respond_to?(:call)
       end
-      tree_json = tree.nil? ? nil : JSON.generate(stringify(tree), max_nesting: false)
+      tree_json = tree.nil? ? nil : JSON.generate(tree, max_nesting: false)
       host_options = standard.empty? ? options : options.merge(renderers: standard)
-      JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms, refuse_losses), max_nesting: false)
+      response = JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms, refuse_losses), max_nesting: false)
+      raise EngineError.new(response["error"]) if response.key?("error")
+
+      response
     end
 
     public
@@ -269,12 +279,13 @@ module Carve
         suppressed = parsed.fetch("suppressedDiagnostics")
       else
         write_config = options.dup
-        # Carve source keeps its destinations, and that writer refuses the option.
+        # Carve source keeps its destinations and constructs, and that writer refuses both options.
         write_config[:urlPolicy] = config[:urlPolicy] if url_policy && target.to_s != "carve"
+        write_config[:profile] = config[:profile] if profile && target.to_s != "carve"
         written = call("write", options: write_config, tree: tree, target: target.to_s)
         value = written.fetch("output")
         diagnostics = parsed.fetch("diagnostics") + written.fetch("diagnostics")
-        suppressed = parsed.fetch("suppressedDiagnostics")
+        suppressed = parsed.fetch("suppressedDiagnostics") + written.fetch("suppressedDiagnostics", 0)
       end
       file_id = Pathname.new(source_path.to_s).relative_path_from(Pathname.new(root.to_s)).to_s
       dependencies = call("includeDependencies", tree: tree, file: file_id).fetch("dependencies")
@@ -456,7 +467,8 @@ module Carve
 
     def error_row(error)
       { "name" => error.name, "category" => error.category,
-        "status" => error.status, "message" => error.message }
+        "status" => error.status, "message" => error.message, "path" => error.path,
+        "reason" => error.reason, "option" => error.option, "diagnostics" => error.diagnostics }
     end
   end
 end

@@ -2,6 +2,7 @@
 //!
 //! Keeping one boundary lets the engine validate options, errors, and tree
 //! shapes in the same place as its CLI and other language bindings.
+mod callback_node;
 mod host;
 mod host_options;
 
@@ -91,7 +92,7 @@ fn g_panic_probe() -> Result<String, Error> {
 
 fn g_render_host(
     source: RString,
-    tree_json: Option<String>,
+    tree: Option<String>,
     options_json: String,
     renderer_names: RArray,
     renderer_callbacks: RArray,
@@ -103,7 +104,7 @@ fn g_render_host(
     guard(|| {
         host::render_host(
             source,
-            tree_json,
+            tree,
             options_json,
             renderer_names,
             renderer_callbacks,

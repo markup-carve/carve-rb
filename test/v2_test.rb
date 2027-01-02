@@ -366,6 +366,39 @@ class CarveV2Test < Minitest::Test
     assert_includes Carve.to_html("::: note {.a}\nhi\n:::\n"), "class=\"admonition note a\""
   end
 
+  def test_engine_errors_keep_their_fields
+    fields = lambda do |&call|
+      error = assert_raises(Carve::EngineError, &call)
+      %i[name option profile limit from suppressed_diagnostics].to_h { |name| [name, error.public_send(name)] }.compact
+    end
+    assert_equal({ name: "CarveInputError", profile: "minimal", limit: 10_000 },
+                 fields.call { Carve.to_html("a" * 10_001, profile: "minimal") })
+    assert_equal({ name: "ImportLimitError", option: "maxNodes", limit: 1, from: "html" },
+                 fields.call { Carve.import_document("<p>hi</p>", max_nodes: 1) })
+    assert_equal({ name: "CarveExportError", suppressed_diagnostics: 1 },
+                 fields.call { Carve.write("{.tip}\nTea", target: "markdown", strict_losses: true, max_losses: 0) })
+    error = assert_raises(Carve::EngineError) { Carve.to_carve("= \r") }
+    assert_equal ["structure-unspellable"], error.diagnostics.map { |entry| entry["code"] }
+  end
+
+  def test_include_exports_read_the_profile_and_count_the_losses_they_leave_out
+    Dir.mktmpdir do |root|
+      File.write(File.join(root, "one.crv"), "= One\n")
+      paths = { root: root, source_path: File.join(root, "book.crv") }
+      source = "= Guide\n\n{{ one.crv }}\n"
+      %w[markdown plain ansi].each do |target|
+        tree = Carve.parse_with_includes(source, **paths).fetch(:value)
+        written = Carve.call("write", tree: tree, target: target, options: { profile: "minimal" })
+        result = Carve.render_with_includes(source, **paths, target: target, profile: :minimal)
+        assert_equal written.fetch("output"), result.fetch(:value)
+        refute_equal result, Carve.render_with_includes(source, **paths, target: target)
+        capped = Carve.render_with_includes(source, **paths, target: target, profile: :minimal, max_losses: 0)
+        assert_equal [[], result.fetch(:warnings).size], capped.values_at(:warnings, :suppressedWarnings)
+      end
+      assert_equal source, Carve.render_with_includes(source, **paths, target: "carve", profile: :minimal).fetch(:value)
+    end
+  end
+
   def test_every_listed_standard_extension_enables
     Carve::EXTENSIONS.each { |name| Carve.to_html("Hi", extensions: [name]) }
     html = Carve.to_html("::: details\nBody\n:::\n", extensions: ["carve.details"],
