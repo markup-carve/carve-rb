@@ -57,3 +57,15 @@
 # EMPTY IS THE GOAL STATE. An empty file means this gem renders every document
 # in spec main exactly as the spec does, and it is the only state that may be
 # tagged.
+CC-9596 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9632 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9633 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9634 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9635 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9652 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9665 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9678 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9691 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9692 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9701 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
+CC-9702 # undeclared at spec main 589f9c0 on 2027-01-02; the pinned engine carve-lang 0.2.5 predates it
