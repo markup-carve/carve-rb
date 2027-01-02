@@ -186,13 +186,16 @@ pub(crate) fn read(value: &Value) -> Result<api::RenderOptions, String> {
                     .map(|v| text("codeBlockRenderer.result", v).map(str::to_string))
                     .transpose()?;
                 out.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
-                    let own = request.node.syntax.as_deref().unwrap_or("");
-                    if syntax.as_deref().is_some_and(|s| s != own) {
+                    let own = request.node.syntax.as_deref();
+                    if syntax.is_some() && syntax.as_deref() != own {
                         return None;
                     }
+                    // One pass per literal part, so inserted code is never read as a template.
                     result.as_ref().map(|html| {
-                        html.replace("{default}", request.default_html)
-                            .replace("{syntax}", own)
+                        html.split("{default}")
+                            .map(|part| part.replace("{syntax}", own.unwrap_or("")))
+                            .collect::<Vec<_>>()
+                            .join(request.default_html)
                     })
                 }));
             }

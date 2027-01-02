@@ -235,6 +235,85 @@ class NativeHostTest < Minitest::Test
     assert_empty result.fetch("diagnostics")
   end
 
+  def test_renderer_receives_a_node_with_plain_extensions_and_host_data
+    tree = note_tree
+    tree["extensions"] << { "name" => "ex.key", "version" => "1", "required" => false, "slots" => [] }
+    kbd = { "type" => "inline_extension", "name" => "kbd", "children" => [{ "type" => "text", "value" => "x" }] }
+    tree["children"][0]["children"] = [{ "type" => "paragraph", "data" => { "ex.key" => 1 }, "children" => [kbd] }]
+    tree["children"][0]["payload"] = [{ "format" => "application/json", "value" => { "resourceId" => "asset" } }]
+    tree["resources"] = [{ "id" => "asset", "mediaType" => "image/png", "digest" => "sha256:#{'0' * 64}" }]
+    seen = nil
+    result = Carve.render_with_host("", tree: tree, renderers: { "ex.note" => ->(node) { seen = node; "<b>note</b>" } })
+    assert_equal ["<b>note</b>", []], result.values_at("html", "diagnostics")
+    assert_equal tree["children"][0], seen
+  end
+
+  def required_tree
+    tree = note_tree
+    tree["extensions"][0].merge!("required" => true, "slots" => ["title"])
+    tree["children"][0]["slots"] = { "title" => [{ "type" => "text", "value" => "T" }] }
+    tree
+  end
+
+  def test_required_extension_needs_a_renderer_for_its_name_and_version
+    renderers = { "ex.note" => ->(node) { node.dig("slots", "title", 0, "value") } }
+    symbols = JSON.parse(JSON.generate(required_tree), symbolize_names: true)
+    [required_tree, symbols].each do |tree|
+      [Carve.render_with_host("", tree: tree, renderers: renderers),
+       Carve.render_with_host("Hi", transforms: [->(_) { tree }], renderers: renderers)].each do |result|
+        assert_equal ["T", []], result.values_at("html", "diagnostics")
+      end
+    end
+    [{}, { "ex.note" => { version: "2", interactive: ->(_) { "x" } } }].each do |other|
+      error = assert_raises(Carve::EngineError) { Carve.render_with_host("", tree: required_tree, renderers: other) }
+      assert_equal ["CarveTreeError", "/extensions/0"], [error.name, error.path]
+      result = Carve.render_with_host("Hi", transforms: [->(_) { required_tree }], renderers: other)
+      assert_equal ["<p>Hi</p>", "extension-transform-failed"], [result["html"], result.dig("diagnostics", 0, "code")]
+    end
+  end
+
+  def test_an_identity_transform_keeps_the_code_block_renderer_result
+    fence = "```python\nprint(\"{syntax} {default}\")\n```"
+    [[fence, { result: "{default}" }], [fence, { syntax: "python", result: "<i>{syntax}</i>{default}" }],
+     ["```\nkeep me\n```", { syntax: "", result: "custom" }], ["```\nx\n```", { result: "[{syntax}]" }]].each do |source, renderer|
+      assert_equal Carve.to_html(source, code_block_renderer: renderer),
+                   Carve.to_html(source, code_block_renderer: renderer, transforms: [->(tree) { tree }])
+    end
+  end
+
+  def test_standard_selections_give_the_same_html_with_a_transform
+    tabs = "::: tabs\n\n::: tab \"A\"\nx\n:::\n\n:::\n"
+    group = "::: code-group\n``` js\nx\n```\n\n``` py\ny\n```\n:::\n"
+    [["See :index[tea].", "carve.index", "carve.indexTerm", "standard"],
+     ["See :term[tea].", "carve.glossary", "carve.term", "standard"],
+     ["See [@tea].", "carve.references", "carve.cite", "standard"],
+     [":spoiler[hi]", "carve.spoilerBlock", "carve.spoiler", "standard"],
+     ["x", "carve.tab", nil, nil],
+     ["\"Hallo\" 'x'", "carve.smartQuotes", "carve.smartQuotes", { standard: { locale: "de", closeSingleQuote: "!" } }],
+     [tabs, "carve.tabs", "carve.tabs", { standard: { mode: "aria" } }],
+     [group, "carve.codeGroup", "carve.codeGroup", { standard: { mode: "aria" } }]].each do |source, extension, name, selection|
+      plain = Carve.call("render", source: source, options: { extensions: [extension] }).fetch("html")
+      options = { extensions: [extension], renderers: { name => selection }.compact.reject { |key, _| key.nil? } }
+      expected = Carve.call("render", source: source, options: options).fetch("html")
+      refute_equal plain, expected if name && name != "carve.cite"
+      assert_equal expected, Carve.render_with_host(source, options: options, transforms: [->(tree) { tree }]).fetch("html"), name
+    end
+  end
+
+  def test_host_errors_carry_the_record_of_the_engine
+    keep = [->(tree) { tree }]
+    [["a" * 10_001, { profile: "minimal" }], ["[x](javascript:a)", { strict_losses: true }],
+     ["x", { heading_shift: 9 }], ["x", { bogus: 1 }]].each do |source, options|
+      records = [{}, { transforms: keep }].map do |callbacks|
+        error = assert_raises(Carve::EngineError) { Carve.to_html(source, **options, **callbacks) }
+        # The host path names the place of a loss, which the plain render leaves out.
+        codes = error.diagnostics&.map { |entry| entry["code"] }
+        [error.message, error.name, error.status, error.path, error.reason, error.option, error.profile, error.limit, codes]
+      end
+      assert_equal(*records)
+    end
+  end
+
   def test_renderer_uses_metadata_from_transformed_tree
     fallback = { "type" => "paragraph", "children" => [{ "type" => "text", "value" => "fallback" }] }
     transform = lambda do |tree|

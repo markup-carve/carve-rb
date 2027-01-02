@@ -1,7 +1,7 @@
 //! Ruby callbacks for the native Carve 0.2 extension host.
 use ::carve::api::{
-    self, Channel, DocumentTransform, Extension, ExtensionDeclaration, Output, RenderContext,
-    Renderer, StandardExtension, Tree, TreeReadOptions,
+    self, extensions, Channel, DocumentTransform, Extension, ExtensionDeclaration, Output,
+    RenderContext, Renderer, StandardExtension, Tree, TreeReadOptions,
 };
 use magnus::{
     kwargs,
@@ -10,7 +10,7 @@ use magnus::{
     Error, RArray, Ruby, Value,
 };
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 fn host_error(message: impl ToString) -> api::Error {
@@ -44,214 +44,58 @@ struct CachedNode {
     json: String,
 }
 
-#[derive(Default)]
+/// What the callbacks of one render share.
 struct CallbackContext {
-    snapshots: Vec<CallbackMetadata>,
-}
-
-#[derive(Default)]
-struct CallbackMetadata {
-    declarations: BTreeMap<(String, String), ExtensionDeclaration>,
-    resources: BTreeMap<String, api::ast::Resource>,
-}
-
-impl CallbackMetadata {
-    fn new(document: &api::ast::Document) -> Self {
-        Self {
-            declarations: document
-                .extensions
-                .iter()
-                .flatten()
-                .map(|item| ((item.name.clone(), item.version.clone()), item.clone()))
-                .collect(),
-            resources: document
-                .resources
-                .iter()
-                .flatten()
-                .map(|item| (item.id.clone(), item.clone()))
-                .collect(),
-        }
-    }
-}
-
-#[derive(Default)]
-struct NodeRefs {
-    extensions: BTreeSet<(String, String)>,
-    resources: BTreeSet<String>,
-    headers: BTreeSet<String>,
-    local_headers: BTreeSet<String>,
-}
-
-impl NodeRefs {
-    fn collect(&mut self, node: &mut api::ast::Node) {
-        use api::ast::{Node, SlotMut};
-        match node {
-            Node::BlockExtension(item) => {
-                self.extensions
-                    .insert((item.name.to_string(), item.version.to_string()));
-                self.resources
-                    .extend(item.resource_ids.iter().flatten().cloned());
-            }
-            Node::InlineExtension(item) => {
-                self.extensions.insert((
-                    item.name.to_string(),
-                    item.version.as_deref().unwrap_or("1").to_string(),
-                ));
-                self.resources
-                    .extend(item.resource_ids.iter().flatten().cloned());
-            }
-            Node::Image(item) => {
-                self.resources
-                    .extend(item.resource_id.iter().map(ToString::to_string));
-            }
-            Node::TableCell(item) => {
-                self.headers
-                    .extend(item.header_ids.iter().flatten().cloned());
-                if item.header {
-                    self.local_headers
-                        .extend(item.attrs.as_ref().and_then(|attrs| attrs.id.clone()));
-                }
-            }
-            _ => {}
-        }
-        node.for_each_slot_mut(&mut |slot| match slot {
-            SlotMut::List(children) => {
-                for child in children.as_mut_slice() {
-                    self.collect(child);
-                }
-            }
-            SlotMut::One(child) => self.collect(child),
-            SlotMut::Json(value, _) => self.collect_json(value),
-            SlotMut::Metadata(meta) => {
-                if let Ok(value) = serde_json::to_value(meta) {
-                    self.collect_json(&value);
-                }
-            }
-            SlotMut::Locator(locator) => {
-                for child in locator.children.as_mut_slice() {
-                    self.collect(child);
-                }
-            }
-            _ => {}
-        });
-    }
-
-    fn collect_json(&mut self, value: &Json) {
-        match value {
-            Json::Array(items) => items.iter().for_each(|item| self.collect_json(item)),
-            Json::Object(map) => {
-                if matches!(
-                    map.get("type").and_then(Json::as_str),
-                    Some("block_extension" | "inline_extension")
-                ) {
-                    if let (Some(name), Some(version)) = (
-                        map.get("name").and_then(Json::as_str),
-                        map.get("version").and_then(Json::as_str),
-                    ) {
-                        self.extensions.insert((name.into(), version.into()));
-                    }
-                }
-                if let Some(id) = map.get("resourceId").and_then(Json::as_str) {
-                    self.resources.insert(id.into());
-                }
-                self.resources.extend(
-                    map.get("resourceIds")
-                        .and_then(Json::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Json::as_str)
-                        .map(str::to_string),
-                );
-                self.headers.extend(
-                    map.get("headerIds")
-                        .and_then(Json::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Json::as_str)
-                        .map(str::to_string),
-                );
-                if map.get("type").and_then(Json::as_str) == Some("table_cell")
-                    && map.get("header").and_then(Json::as_bool) == Some(true)
-                {
-                    if let Some(id) = map
-                        .get("attrs")
-                        .and_then(|attrs| attrs.get("id"))
-                        .and_then(Json::as_str)
-                    {
-                        self.local_headers.insert(id.into());
-                    }
-                }
-                map.values().for_each(|item| self.collect_json(item));
-            }
-            _ => {}
-        }
-    }
+    /// The declarations of the supplied tree and of each transformed one. The engine can still
+    /// refuse a transformed tree, and then renders the one before it.
+    snapshots: Vec<Vec<ExtensionDeclaration>>,
+    /// Name and version of the extensions registered through `renderers`.
+    registered: Vec<(String, String)>,
 }
 
 impl CallbackContext {
     fn node_json(
         &self,
         node: &api::ast::Node,
-        fallback: &ExtensionDeclaration,
+        own: &ExtensionDeclaration,
     ) -> Result<String, api::Error> {
-        let mut last_error = None;
-        for metadata in self.snapshots.iter().rev() {
-            match renderer_node_json(node, fallback, metadata) {
-                Ok(value) => return Ok(value),
-                Err(error) => last_error = Some(error),
+        let mut json = Err(host_error("no declarations"));
+        for known in self.snapshots.iter().rev() {
+            let mut declarations = known.clone();
+            if !declarations
+                .iter()
+                .any(|row| row.name == own.name && row.version == own.version)
+            {
+                declarations.push(own.clone());
+            }
+            json = super::callback_node::document_json(node, is_inline(node), &declarations);
+            if json.is_ok() {
+                break;
             }
         }
-        Err(last_error.unwrap_or_else(|| host_error("no callback metadata")))
+        json
+    }
+
+    /// The `declared` extensions that have a registration, with the slots of the document.
+    fn known(&self, declared: &[ExtensionDeclaration]) -> Vec<ExtensionDeclaration> {
+        let registered = |row: &&ExtensionDeclaration| {
+            self.registered
+                .iter()
+                .any(|(name, version)| *name == row.name && *version == row.version)
+        };
+        declared.iter().filter(registered).cloned().collect()
     }
 }
 
-/// The JSON of a document that holds only `node`; [`node_of`] picks it out.
-fn renderer_node_json(
-    node: &api::ast::Node,
-    fallback: &ExtensionDeclaration,
-    metadata: &CallbackMetadata,
-) -> Result<String, api::Error> {
-    let mut document = api::ast::Document::default();
-    document.ast_version = "3.0".into();
-    let mut owned = node.clone();
-    let mut refs = NodeRefs::default();
-    refs.collect(&mut owned);
-    refs.extensions
-        .insert((fallback.name.clone(), fallback.version.clone()));
-    let declarations: Vec<_> = refs
-        .extensions
-        .iter()
-        .map(|key| {
-            metadata.declarations.get(key).cloned().unwrap_or_else(|| {
-                if key == &(fallback.name.clone(), fallback.version.clone()) {
-                    fallback.clone()
-                } else {
-                    ExtensionDeclaration::new(&key.0, &key.1)
-                }
-            })
-        })
-        .collect();
-    document.extensions = Some(declarations.clone());
-    document.resources = Some(
-        refs.resources
-            .iter()
-            .filter_map(|id| metadata.resources.get(id).cloned())
-            .collect(),
-    );
-    if is_inline(node) {
-        let mut paragraph = api::ast::Paragraph::default();
-        paragraph.children.push(owned);
-        document
-            .children
-            .push(api::ast::Node::Paragraph(Box::new(paragraph)));
-    } else {
-        document.children.push(owned);
-    }
-    add_external_headers(&mut document, &refs);
-    let mut read = TreeReadOptions::default();
-    read.extensions = &declarations;
-    let tree = Tree::try_from_document(&document, &read)?;
-    Ok(api::encode_tree(&tree))
+/// The declarations in the `extensions` member of a tree a callback returned.
+fn declarations(ruby: &Ruby, tree: Value) -> Vec<ExtensionDeclaration> {
+    let members = tree.funcall("values_at", ("extensions", ruby.to_symbol("extensions")));
+    let rows = members.and_then(|members: RArray| members.funcall::<_, _, Value>("compact", ()));
+    rows.and_then(|rows| rows.funcall::<_, _, Value>("first", ()))
+        .and_then(|rows| ruby_to_json(ruby, rows))
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 fn is_inline(node: &api::ast::Node) -> bool {
@@ -264,39 +108,6 @@ fn node_of(document: Value, inline: bool) -> Result<Value, Error> {
     } else {
         document.funcall("dig", ("children", 0))
     }
-}
-
-fn add_external_headers(document: &mut api::ast::Document, refs: &NodeRefs) {
-    let missing: Vec<_> = refs.headers.difference(&refs.local_headers).collect();
-    if missing.is_empty() {
-        return;
-    }
-    let mut row = api::ast::TableRow::default();
-    for id in missing {
-        let mut cell = api::ast::TableCell::default();
-        cell.header = true;
-        let mut attrs = api::ast::Attrs::default();
-        attrs.id = Some(id.clone());
-        cell.attrs = Some(Box::new(attrs));
-        let mut paragraph = api::ast::CellParagraph::default();
-        let mut text = api::ast::Text::default();
-        text.value = "header".into();
-        paragraph
-            .children
-            .push(api::ast::Node::Text(Box::new(text)));
-        cell.children
-            .push(api::ast::Node::CellParagraph(Box::new(paragraph)));
-        row.children.push(api::ast::Node::TableCell(Box::new(cell)));
-    }
-    let mut head = api::ast::TableHead::default();
-    head.children.push(api::ast::Node::TableRow(Box::new(row)));
-    let mut table = api::ast::Table::default();
-    table
-        .children
-        .push(api::ast::Node::TableHead(Box::new(head)));
-    document
-        .children
-        .push(api::ast::Node::Table(Box::new(table)));
 }
 
 impl Renderer for RubyRenderer {
@@ -341,11 +152,13 @@ impl DocumentTransform for RubyTransform {
         let arg = json_to_ruby(&ruby, &api::encode_tree(&view)).map_err(host_error)?;
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
-        let tree = api::decode_tree(&next, &TreeReadOptions::default())?;
         let mut context = self.context.lock().map_err(host_error)?;
-        context
-            .snapshots
-            .push(CallbackMetadata::new(tree.document()));
+        let known = context.known(&declarations(&ruby, result));
+        let mut read = TreeReadOptions::default();
+        read.extensions = &known;
+        let tree = api::decode_tree(&next, &read)?;
+        let extensions = tree.document().extensions.clone();
+        context.snapshots.push(extensions.unwrap_or_default());
         Ok(tree)
     }
 }
@@ -372,18 +185,18 @@ struct HostCallbacks {
     renderer_names: Vec<String>,
     roots: Vec<BoxValue<Value>>,
     transform_count: usize,
-    declared: BTreeMap<(String, String), ExtensionDeclaration>,
+    declared: Vec<ExtensionDeclaration>,
     context: Arc<Mutex<CallbackContext>>,
 }
 
 impl HostCallbacks {
     fn new(
-        document: Option<&api::ast::Document>,
+        declared: Vec<ExtensionDeclaration>,
         renderer_names: RArray,
         renderer_callbacks: RArray,
         transform_callbacks: RArray,
     ) -> Result<Self, Error> {
-        let renderer_names = renderer_names.to_vec()?;
+        let renderer_names: Vec<String> = renderer_names.to_vec()?;
         let renderers: Vec<Value> = (0..renderer_callbacks.len())
             .map(|i| renderer_callbacks.entry(i as isize))
             .collect::<Result<_, _>>()?;
@@ -396,10 +209,16 @@ impl HostCallbacks {
             .chain(transforms)
             .map(BoxValue::new)
             .collect();
-        let metadata = document.map(CallbackMetadata::new).unwrap_or_default();
-        let declared = metadata.declarations.clone();
+        let registered = renderer_names
+            .iter()
+            .filter_map(|descriptor: &String| {
+                let mut parts = descriptor.split('\u{1f}');
+                Some((parts.next()?.to_string(), parts.next()?.to_string()))
+            })
+            .collect();
         let context = Arc::new(Mutex::new(CallbackContext {
-            snapshots: vec![metadata],
+            snapshots: vec![declared.clone()],
+            registered,
         }));
         Ok(Self {
             renderer_names,
@@ -412,7 +231,8 @@ impl HostCallbacks {
 
     fn declaration(&self, name: &str, version: &str) -> ExtensionDeclaration {
         self.declared
-            .get(&(name.to_string(), version.to_string()))
+            .iter()
+            .find(|row| row.name == name && row.version == version)
             .cloned()
             .unwrap_or_else(|| ExtensionDeclaration::new(name, version))
     }
@@ -474,49 +294,117 @@ impl HostCallbacks {
     }
 }
 
-fn enable_standard_extensions(
-    host: &mut api::Carve,
-    options: &Json,
-    ruby: &Ruby,
-) -> Result<(), Error> {
-    let enabled = options.get("extensions").and_then(Json::as_array);
-    for name in options
-        .get("renderers")
-        .and_then(Json::as_object)
+fn smart_quotes(standard: &Json) -> extensions::SmartQuotesOptions {
+    let glyph = |name: &str| standard[name].as_str().map(str::to_string);
+    let mut options = extensions::SmartQuotesOptions::default();
+    options.locale = glyph("locale");
+    options.open_double_quote = glyph("openDoubleQuote");
+    options.close_double_quote = glyph("closeDoubleQuote");
+    options.open_single_quote = glyph("openSingleQuote");
+    options.close_single_quote = glyph("closeSingleQuote");
+    options
+}
+
+const CITE: &str = "carve.cite";
+
+/// The bundle of `carve.references` with the renderer of `carve.cite` only.
+/// `enable_standard` cannot give that renderer to a bundle it registered.
+fn references_with_cite_renderer() -> extensions::Bundle {
+    let citations = || extensions::citations(extensions::CitationsOptions::default());
+    let mut bundle = citations();
+    // The bundle declares `carve.cite` first, then `carve.references`.
+    bundle.extensions.truncate(1);
+    let bare = citations().without_renderers();
+    bundle
+        .extensions
+        .extend(bare.extensions.into_iter().skip(1));
+    bundle
+}
+
+/// Registers what the checked `options` select, with the settings of each standard renderer.
+fn enable_standard_extensions(host: &mut api::Carve, options: &Json) -> Result<(), api::Error> {
+    let enabled: Vec<&str> = options["extensions"]
+        .as_array()
         .into_iter()
-        .flat_map(|map| map.keys())
-    {
-        if !enabled.is_some_and(|list| list.iter().any(|item| item == name)) {
-            return Err(Error::new(
-                ruby.exception_arg_error(),
-                format!("option renderers: {name} is not among the enabled extensions"),
-            ));
+        .flatten()
+        .filter_map(Json::as_str)
+        .collect();
+    let empty = serde_json::Map::new();
+    let renderers = options["renderers"].as_object().unwrap_or(&empty);
+    for name in &enabled {
+        let selection = renderers.get(*name);
+        let settings = selection.map_or(&Json::Null, |selection| &selection["standard"]);
+        let aria = settings["mode"] == "aria";
+        match *name {
+            // A member of `carve.tabs`, with no bundle of its own.
+            "carve.tab" => {}
+            "carve.smartQuotes" if settings.is_object() => {
+                host.register(extensions::smart_quotes(smart_quotes(settings)))?;
+            }
+            "carve.codeGroup" if aria => {
+                let mut options = extensions::CodeGroupOptions::default();
+                options.mode = extensions::CodeGroupMode::Aria;
+                host.register(extensions::code_group(options))?;
+            }
+            "carve.references" if selection.is_none() && renderers.contains_key(CITE) => {
+                host.register(references_with_cite_renderer())?;
+            }
+            _ => {
+                let mut standard = api::StandardOptions::new().with_renderer(selection.is_some());
+                if aria {
+                    standard = standard.with_tabs_mode(extensions::TabsMode::Aria);
+                }
+                host.enable_standard(name.parse::<StandardExtension>()?, standard)?;
+            }
         }
     }
-    if let Some(extensions) = options.get("extensions").and_then(Json::as_array) {
-        for name in extensions.iter().filter_map(Json::as_str) {
-            let selected = options
-                .get("renderers")
-                .and_then(Json::as_object)
-                .and_then(|map| map.get(name))
-                .and_then(Json::as_str)
-                == Some("standard");
-            let standard = name
-                .parse::<StandardExtension>()
-                .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-            host.enable_standard(standard, selected)
-                .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+    // C2-X-072: a selection may name a member that an enabled extension brought.
+    // `carve.references` brings `carve.cite` with its renderer already.
+    let references = enabled.contains(&"carve.references");
+    for name in renderers.keys() {
+        if !enabled.contains(&name.as_str()) && !(references && name == CITE) {
+            let standard = api::StandardOptions::new().with_renderer(true);
+            host.enable_standard(name.parse::<StandardExtension>()?, standard)?;
         }
     }
     Ok(())
 }
 
+/// The response of the JSON boundary for an engine error (C2-T-080).
+fn error_response(error: &api::Error) -> String {
+    let mut row = serde_json::json!({
+        "name": error.spec_name(),
+        "category": error.category().as_str(),
+        "status": error.category().status(),
+        "message": error.to_string(),
+    });
+    if let Some(path) = error.path() {
+        row["path"] = path.into();
+    }
+    if let Some(reason) = error.reason() {
+        row["reason"] = reason.into();
+    }
+    match error {
+        api::Error::Option { option, .. } => row["option"] = option.as_str().into(),
+        api::Error::Input { profile, limit, .. } => {
+            row["profile"] = profile.as_str().into();
+            row["limit"] = (*limit).into();
+        }
+        api::Error::Render { diagnostics, .. } => {
+            row["diagnostics"] = serde_json::json!(diagnostics);
+        }
+        _ => {}
+    }
+    serde_json::json!({ "error": row }).to_string()
+}
+
 /// Each BoxValue roots its callable for the complete synchronous render.
 /// Opaque handles in the trait wrappers are accessed only with Ruby's GVL.
+/// `tree` is the JSON of a tree and of its extension declarations.
 /// `refuse_losses` returns the HTML alone, so a loss under `strictLosses` is an error.
 pub(super) fn render_host(
     source: Vec<u8>,
-    tree_json: Option<String>,
+    tree: Option<(String, String)>,
     options_json: String,
     renderer_names: RArray,
     renderer_callbacks: RArray,
@@ -524,42 +412,66 @@ pub(super) fn render_host(
     refuse_losses: bool,
 ) -> Result<String, Error> {
     let ruby = unsafe { Ruby::get_unchecked() };
-    let tree = tree_json
-        .map(|text| api::decode_tree(&text, &TreeReadOptions::default()))
-        .transpose()
-        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
+    let argument_error = |why: String| Error::new(ruby.exception_arg_error(), why);
+    let options: Json =
+        serde_json::from_str(&options_json).map_err(|e| argument_error(e.to_string()))?;
+    // The engine checks the options, so this call refuses what `render` refuses.
+    let check = serde_json::json!({"call": "render", "source": "", "options": options});
+    let checked = api::json::call(&check.to_string());
+    if serde_json::from_str::<Json>(&checked).is_ok_and(|reply| reply["error"].is_object()) {
+        return Ok(checked);
+    }
+    let opts = super::host_options::read(&options).map_err(argument_error)?;
+    let (tree_json, declared) = match tree {
+        // A malformed declaration gets its error from the tree reader.
+        Some((tree, declared)) => (
+            Some(tree),
+            serde_json::from_str(&declared).unwrap_or_default(),
+        ),
+        None => (None, Vec::new()),
+    };
     let callbacks = HostCallbacks::new(
-        tree.as_ref().map(Tree::document),
+        declared,
         renderer_names,
         renderer_callbacks,
         transform_callbacks,
     )?;
-    let options: Json = serde_json::from_str(&options_json)
-        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-    let opts = super::host_options::read(&options)
-        .map_err(|e| Error::new(ruby.exception_arg_error(), e))?;
     let mut host = api::Carve::new();
-    enable_standard_extensions(&mut host, &options, &ruby)?;
+    if let Err(error) = enable_standard_extensions(&mut host, &options) {
+        return Ok(error_response(&error));
+    }
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
-    if refuse_losses {
-        let html = match &tree {
-            Some(tree) => host.render_tree(tree, &opts),
-            None => host.render(&source, &opts),
+    let render = || {
+        let tree = match tree_json {
+            Some(text) => {
+                let context = callbacks.context.lock().map_err(host_error)?;
+                let known = context.known(&callbacks.declared);
+                let mut read = TreeReadOptions::default();
+                read.extensions = &known;
+                Some(api::decode_tree(&text, &read)?)
+            }
+            None => None,
+        };
+        if refuse_losses {
+            let html = match &tree {
+                Some(tree) => host.render_tree(tree, &opts),
+                None => host.render(&source, &opts),
+            }?;
+            return Ok(serde_json::json!({ "html": html }));
         }
-        .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-        return Ok(serde_json::json!({ "html": html }).to_string());
-    }
-    let rendered = if let Some(tree) = tree {
-        host.render_tree_with_diagnostics(&tree, &opts)
-    } else {
-        host.render_with_diagnostics(&source, &opts)
-    }
-    .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
-    Ok(serde_json::json!({
-        "html": rendered.html,
-        "diagnostics": rendered.diagnostics,
-        "suppressedDiagnostics": rendered.suppressed_diagnostics,
-    })
-    .to_string())
+        let rendered = match &tree {
+            Some(tree) => host.render_tree_with_diagnostics(tree, &opts),
+            None => host.render_with_diagnostics(&source, &opts),
+        }?;
+        Ok(serde_json::json!({
+            "html": rendered.html,
+            "diagnostics": rendered.diagnostics,
+            "suppressedDiagnostics": rendered.suppressed_diagnostics,
+        }))
+    };
+    Ok(render().map_or_else(
+        |error: api::Error| error_response(&error),
+        |ok| ok.to_string(),
+    ))
 }
