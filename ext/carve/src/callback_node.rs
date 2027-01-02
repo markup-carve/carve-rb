@@ -3,10 +3,20 @@
 use ::carve::api::ast::{self, Node, SlotMut};
 use ::carve::api::{self, ExtensionDeclaration, Tree, TreeReadOptions};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The extension declarations of one document by name.
+pub(super) type Declarations = BTreeMap<String, ExtensionDeclaration>;
+
+pub(super) fn declarations(document: &ast::Document) -> Declarations {
+    let rows = document.extensions.iter().flatten();
+    rows.map(|row| (row.name.clone(), row.clone())).collect()
+}
 
 #[derive(Default)]
 struct References {
+    /// The names of the extension nodes and the keys of their data.
+    extensions: BTreeSet<String>,
     resources: BTreeSet<String>,
     headers: BTreeSet<String>,
     own_headers: BTreeSet<String>,
@@ -16,11 +26,13 @@ impl References {
     fn collect(&mut self, node: &mut Node) {
         match node {
             Node::BlockExtension(item) => {
+                self.extensions.insert(item.name.to_string());
                 self.resources
                     .extend(item.resource_ids.iter().flatten().cloned());
                 self.collect_payload(item.payload.as_deref());
             }
             Node::InlineExtension(item) => {
+                self.extensions.insert(item.name.to_string());
                 self.resources
                     .extend(item.resource_ids.iter().flatten().cloned());
                 self.collect_payload(item.payload.as_deref());
@@ -39,6 +51,7 @@ impl References {
             }
             _ => {}
         }
+        self.collect_data(node.data());
         node.for_each_slot_mut(&mut |slot| match slot {
             SlotMut::List(children) => children
                 .as_mut_slice()
@@ -58,6 +71,11 @@ impl References {
                 .for_each(|child| self.collect(child)),
             _ => {}
         });
+    }
+
+    fn collect_data(&mut self, data: Option<&Value>) {
+        let keys = data.and_then(Value::as_object).into_iter().flatten();
+        self.extensions.extend(keys.map(|(key, _)| key.clone()));
     }
 
     fn collect_payload(&mut self, payload: Option<&[ast::ExtensionPayload]>) {
@@ -81,7 +99,13 @@ impl References {
                     .extend(value["resourceId"].as_str().map(str::to_string));
                 self.resources.extend(strings(&value["resourceIds"]));
                 self.headers.extend(strings(&value["headerIds"]));
-                if value["type"] == "table_cell" && value["header"] == true {
+                self.collect_data(map.get("data"));
+                let kind = value["type"].as_str().unwrap_or_default();
+                if matches!(kind, "block_extension" | "inline_extension") {
+                    self.extensions
+                        .extend(value["name"].as_str().map(str::to_string));
+                }
+                if kind == "table_cell" && value["header"] == true {
                     self.own_headers
                         .extend(value["attrs"]["id"].as_str().map(str::to_string));
                 }
@@ -118,18 +142,25 @@ fn header_table(ids: &[&String]) -> Node {
     Node::Table(Box::new(table))
 }
 
-/// The JSON of the document. `node` is its first child, in a paragraph when it is `inline`.
+/// The JSON of the document, with the `known` declarations that the node uses. `node` is its first child, in a paragraph when it is `inline`.
 pub(super) fn document_json(
     node: &Node,
     inline: bool,
-    declarations: &[ExtensionDeclaration],
+    known: &Declarations,
+    own: &ExtensionDeclaration,
 ) -> Result<String, api::Error> {
     let mut node = node.clone();
     let mut references = References::default();
     references.collect(&mut node);
+    let used = references.extensions.iter();
+    let mut declarations: Vec<_> = used.filter_map(|name| known.get(name)).cloned().collect();
+    let is_own = |row: &ExtensionDeclaration| row.name == own.name && row.version == own.version;
+    if !declarations.iter().any(is_own) {
+        declarations.push(own.clone());
+    }
     let mut document = ast::Document::default();
     document.ast_version = "3.0".into();
-    document.extensions = Some(declarations.to_vec());
+    document.extensions = Some(declarations.clone());
     if !references.resources.is_empty() {
         let digest = format!("sha256:{}", "0".repeat(64));
         let resource = |id| ast::Resource::new(id, "application/octet-stream", &digest);
@@ -149,7 +180,7 @@ pub(super) fn document_json(
         document.children.push(header_table(&outside));
     }
     let mut options = TreeReadOptions::default();
-    options.extensions = declarations;
+    options.extensions = &declarations;
     Ok(api::encode_tree(&Tree::try_from_document(
         &document, &options,
     )?))

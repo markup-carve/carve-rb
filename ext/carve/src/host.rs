@@ -1,4 +1,5 @@
 //! Ruby callbacks for the native Carve 0.2 extension host.
+use super::callback_node::{self, Declarations};
 use ::carve::api::{
     self, extensions, Channel, DocumentTransform, Extension, ExtensionDeclaration, Output,
     RenderContext, Renderer, StandardExtension, Tree, TreeReadOptions,
@@ -48,7 +49,7 @@ struct CachedNode {
 struct CallbackContext {
     /// The declarations of the supplied tree and of each transformed one. The engine can still
     /// refuse a transformed tree, and then renders the one before it.
-    snapshots: Vec<Vec<ExtensionDeclaration>>,
+    snapshots: Vec<Declarations>,
     /// Name and version of the extensions registered through `renderers`.
     registered: Vec<(String, String)>,
 }
@@ -61,14 +62,7 @@ impl CallbackContext {
     ) -> Result<String, api::Error> {
         let mut json = Err(host_error("no declarations"));
         for known in self.snapshots.iter().rev() {
-            let mut declarations = known.clone();
-            if !declarations
-                .iter()
-                .any(|row| row.name == own.name && row.version == own.version)
-            {
-                declarations.push(own.clone());
-            }
-            json = super::callback_node::document_json(node, is_inline(node), &declarations);
+            json = callback_node::document_json(node, is_inline(node), known, own);
             if json.is_ok() {
                 break;
             }
@@ -87,11 +81,16 @@ impl CallbackContext {
     }
 }
 
-/// The declarations in the `extensions` member of a tree a callback returned.
+fn member(ruby: &Ruby, tree: Value, name: &str) -> Result<Value, Error> {
+    let found: RArray = tree.funcall("values_at", (name, ruby.to_symbol(name)))?;
+    let found: RArray = found.funcall("compact", ())?;
+    found.funcall("fetch", (0,))
+}
+
+/// The declarations of a tree or envelope a callback returned.
 fn declarations(ruby: &Ruby, tree: Value) -> Vec<ExtensionDeclaration> {
-    let members = tree.funcall("values_at", ("extensions", ruby.to_symbol("extensions")));
-    let rows = members.and_then(|members: RArray| members.funcall::<_, _, Value>("compact", ()));
-    rows.and_then(|rows| rows.funcall::<_, _, Value>("first", ()))
+    member(ruby, tree, "extensions")
+        .or_else(|_| member(ruby, member(ruby, tree, "document")?, "extensions"))
         .and_then(|rows| ruby_to_json(ruby, rows))
         .ok()
         .and_then(|json| serde_json::from_str(&json).ok())
@@ -157,8 +156,8 @@ impl DocumentTransform for RubyTransform {
         let mut read = TreeReadOptions::default();
         read.extensions = &known;
         let tree = api::decode_tree(&next, &read)?;
-        let extensions = tree.document().extensions.clone();
-        context.snapshots.push(extensions.unwrap_or_default());
+        let declared = callback_node::declarations(tree.document());
+        context.snapshots.push(declared);
         Ok(tree)
     }
 }
@@ -185,13 +184,12 @@ struct HostCallbacks {
     renderer_names: Vec<String>,
     roots: Vec<BoxValue<Value>>,
     transform_count: usize,
-    declared: Vec<ExtensionDeclaration>,
+    declared: Declarations,
     context: Arc<Mutex<CallbackContext>>,
 }
 
 impl HostCallbacks {
     fn new(
-        declared: Vec<ExtensionDeclaration>,
         renderer_names: RArray,
         renderer_callbacks: RArray,
         transform_callbacks: RArray,
@@ -217,22 +215,38 @@ impl HostCallbacks {
             })
             .collect();
         let context = Arc::new(Mutex::new(CallbackContext {
-            snapshots: vec![declared.clone()],
+            snapshots: vec![Declarations::new()],
             registered,
         }));
         Ok(Self {
             renderer_names,
             roots,
             transform_count,
-            declared,
+            declared: Declarations::new(),
             context,
         })
     }
 
+    /// Reads the supplied tree before anything registers, so the reader reports its errors.
+    fn read_tree(
+        &mut self,
+        text: &str,
+        declared: &[ExtensionDeclaration],
+    ) -> Result<Tree, api::Error> {
+        let mut context = self.context.lock().map_err(host_error)?;
+        let known = context.known(declared);
+        let mut read = TreeReadOptions::default();
+        read.extensions = &known;
+        let tree = api::decode_tree(text, &read)?;
+        self.declared = callback_node::declarations(tree.document());
+        context.snapshots = vec![self.declared.clone()];
+        Ok(tree)
+    }
+
     fn declaration(&self, name: &str, version: &str) -> ExtensionDeclaration {
         self.declared
-            .iter()
-            .find(|row| row.name == name && row.version == version)
+            .get(name)
+            .filter(|row| row.version == version)
             .cloned()
             .unwrap_or_else(|| ExtensionDeclaration::new(name, version))
     }
@@ -422,20 +436,17 @@ pub(super) fn render_host(
         return Ok(checked);
     }
     let opts = super::host_options::read(&options).map_err(argument_error)?;
-    let (tree_json, declared) = match tree {
+    let mut callbacks =
+        HostCallbacks::new(renderer_names, renderer_callbacks, transform_callbacks)?;
+    let read = tree.map(|(text, declared)| {
         // A malformed declaration gets its error from the tree reader.
-        Some((tree, declared)) => (
-            Some(tree),
-            serde_json::from_str(&declared).unwrap_or_default(),
-        ),
-        None => (None, Vec::new()),
+        let declared: Vec<_> = serde_json::from_str(&declared).unwrap_or_default();
+        callbacks.read_tree(&text, &declared)
+    });
+    let tree = match read.transpose() {
+        Ok(tree) => tree,
+        Err(error) => return Ok(error_response(&error)),
     };
-    let callbacks = HostCallbacks::new(
-        declared,
-        renderer_names,
-        renderer_callbacks,
-        transform_callbacks,
-    )?;
     let mut host = api::Carve::new();
     if let Err(error) = enable_standard_extensions(&mut host, &options) {
         return Ok(error_response(&error));
@@ -443,16 +454,6 @@ pub(super) fn render_host(
     callbacks.register_renderers(&mut host, &ruby)?;
     callbacks.register_transforms(&mut host)?;
     let render = || {
-        let tree = match tree_json {
-            Some(text) => {
-                let context = callbacks.context.lock().map_err(host_error)?;
-                let known = context.known(&callbacks.declared);
-                let mut read = TreeReadOptions::default();
-                read.extensions = &known;
-                Some(api::decode_tree(&text, &read)?)
-            }
-            None => None,
-        };
         if refuse_losses {
             let html = match &tree {
                 Some(tree) => host.render_tree(tree, &opts),

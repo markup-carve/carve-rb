@@ -258,7 +258,8 @@ class NativeHostTest < Minitest::Test
   def test_required_extension_needs_a_renderer_for_its_name_and_version
     renderers = { "ex.note" => ->(node) { node.dig("slots", "title", 0, "value") } }
     symbols = JSON.parse(JSON.generate(required_tree), symbolize_names: true)
-    [required_tree, symbols].each do |tree|
+    envelope = { "astVersion" => "3.0", "document" => required_tree }
+    [required_tree, symbols, envelope].each do |tree|
       [Carve.render_with_host("", tree: tree, renderers: renderers),
        Carve.render_with_host("Hi", transforms: [->(_) { tree }], renderers: renderers)].each do |result|
         assert_equal ["T", []], result.values_at("html", "diagnostics")
@@ -270,6 +271,17 @@ class NativeHostTest < Minitest::Test
       result = Carve.render_with_host("Hi", transforms: [->(_) { required_tree }], renderers: other)
       assert_equal ["<p>Hi</p>", "extension-transform-failed"], [result["html"], result.dig("diagnostics", 0, "code")]
     end
+  end
+
+  def test_malformed_declaration_gives_the_error_of_the_tree_reader
+    tree = note_tree
+    tree["extensions"][0]["version"] = ""
+    errors = [{}, { "ex.note" => ->(_node) { "x" } }].map do |renderers|
+      error = assert_raises(Carve::EngineError) { Carve.render_with_host("", tree: tree, renderers: renderers) }
+      [error.name, error.path, error.message]
+    end
+    assert_equal "/extensions/0/version", errors[0][1]
+    assert_equal(*errors)
   end
 
   def test_an_identity_transform_keeps_the_code_block_renderer_result
