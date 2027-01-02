@@ -273,6 +273,41 @@ class NativeHostTest < Minitest::Test
     end
   end
 
+  def test_envelope_and_document_declarations_are_both_matched_with_renderers
+    other = { "name" => "ex.other", "version" => "1", "required" => true, "slots" => [] }
+    renderers = { "ex.note" => ->(node) { node.dig("slots", "title", 0, "value") }, "ex.other" => ->(_) { "x" } }
+    [[other], [other, *required_tree["extensions"]], []].each do |rows|
+      envelope = { "astVersion" => "3.0", "extensions" => rows, "document" => required_tree }
+      [Carve.render_with_host("", tree: envelope, renderers: renderers),
+       Carve.render_with_host("Hi", transforms: [->(_) { envelope }], renderers: renderers)].each do |result|
+        assert_equal ["T", []], result.values_at("html", "diagnostics")
+      end
+      next if rows.empty?
+
+      error = assert_raises(Carve::EngineError) { Carve.render_with_host("", tree: envelope, renderers: renderers.slice("ex.note")) }
+      assert_equal "CarveTreeError", error.name
+    end
+  end
+
+  def test_renderer_takes_the_version_from_the_document_of_an_envelope
+    document = required_tree
+    document["extensions"][0]["version"] = document["children"][0]["version"] = "2"
+    other = { "name" => "ex.other", "version" => "1", "required" => false, "slots" => [] }
+    envelope = { "astVersion" => "3.0", "extensions" => [other], "document" => document }
+    result = Carve.render_with_host("", tree: envelope, renderers: { "ex.note" => ->(_) { "two" } })
+    assert_equal ["two", []], result.values_at("html", "diagnostics")
+  end
+
+  def test_declarations_of_a_transform_result_are_read_without_an_exception
+    bare = { "type" => "document", "astVersion" => "3.0", "children" => [] }
+    [bare, note_tree, { "astVersion" => "3.0", "document" => note_tree }, { "astVersion" => "3.0", "document" => bare }].each do |tree|
+      raised = []
+      trace = TracePoint.new(:raise) { |point| raised << point.raised_exception.class }
+      trace.enable { Carve.render_with_host("Hi", transforms: [->(_) { tree }]) }
+      assert_empty raised
+    end
+  end
+
   def test_malformed_declaration_gives_the_error_of_the_tree_reader
     tree = note_tree
     tree["extensions"][0]["version"] = ""

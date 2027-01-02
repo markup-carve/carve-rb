@@ -73,6 +73,7 @@ dependencies = [
  "carve-lang",
  "magnus",
  "rb-sys",
+ "serde",
  "serde_json",
 ]
 

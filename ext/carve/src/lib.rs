@@ -92,7 +92,7 @@ fn g_panic_probe() -> Result<String, Error> {
 
 fn g_render_host(
     source: RString,
-    tree: Option<(String, String)>,
+    tree: Option<String>,
     options_json: String,
     renderer_names: RArray,
     renderer_callbacks: RArray,

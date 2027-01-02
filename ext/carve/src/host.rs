@@ -81,20 +81,21 @@ impl CallbackContext {
     }
 }
 
-fn member(ruby: &Ruby, tree: Value, name: &str) -> Result<Value, Error> {
-    let found: RArray = tree.funcall("values_at", (name, ruby.to_symbol(name)))?;
-    let found: RArray = found.funcall("compact", ())?;
-    found.funcall("fetch", (0,))
+/// The declarations of a tree, or of an envelope and its document.
+#[derive(Default, serde::Deserialize)]
+struct Declared {
+    #[serde(default)]
+    extensions: Vec<ExtensionDeclaration>,
+    document: Option<Box<Declared>>,
 }
 
-/// The declarations of a tree or envelope a callback returned.
-fn declarations(ruby: &Ruby, tree: Value) -> Vec<ExtensionDeclaration> {
-    member(ruby, tree, "extensions")
-        .or_else(|_| member(ruby, member(ruby, tree, "document")?, "extensions"))
-        .and_then(|rows| ruby_to_json(ruby, rows))
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+/// The declarations in the JSON of a tree or envelope. A malformed one gives none, and the tree
+/// reader reports its error.
+fn declarations(json: &str) -> Vec<ExtensionDeclaration> {
+    let mut declared: Declared = serde_json::from_str(json).unwrap_or_default();
+    let inside = declared.document.take().unwrap_or_default();
+    declared.extensions.extend(inside.extensions);
+    declared.extensions
 }
 
 fn is_inline(node: &api::ast::Node) -> bool {
@@ -152,7 +153,7 @@ impl DocumentTransform for RubyTransform {
         let result: Value = callback.funcall("call", (arg,)).map_err(host_error)?;
         let next = ruby_to_json(&ruby, result).map_err(host_error)?;
         let mut context = self.context.lock().map_err(host_error)?;
-        let known = context.known(&declarations(&ruby, result));
+        let known = context.known(&declarations(&next));
         let mut read = TreeReadOptions::default();
         read.extensions = &known;
         let tree = api::decode_tree(&next, &read)?;
@@ -228,13 +229,9 @@ impl HostCallbacks {
     }
 
     /// Reads the supplied tree before anything registers, so the reader reports its errors.
-    fn read_tree(
-        &mut self,
-        text: &str,
-        declared: &[ExtensionDeclaration],
-    ) -> Result<Tree, api::Error> {
+    fn read_tree(&mut self, text: &str) -> Result<Tree, api::Error> {
         let mut context = self.context.lock().map_err(host_error)?;
-        let known = context.known(declared);
+        let known = context.known(&declarations(text));
         let mut read = TreeReadOptions::default();
         read.extensions = &known;
         let tree = api::decode_tree(text, &read)?;
@@ -414,11 +411,11 @@ fn error_response(error: &api::Error) -> String {
 
 /// Each BoxValue roots its callable for the complete synchronous render.
 /// Opaque handles in the trait wrappers are accessed only with Ruby's GVL.
-/// `tree` is the JSON of a tree and of its extension declarations.
+/// `tree` is the JSON of a tree or envelope.
 /// `refuse_losses` returns the HTML alone, so a loss under `strictLosses` is an error.
 pub(super) fn render_host(
     source: Vec<u8>,
-    tree: Option<(String, String)>,
+    tree: Option<String>,
     options_json: String,
     renderer_names: RArray,
     renderer_callbacks: RArray,
@@ -438,11 +435,7 @@ pub(super) fn render_host(
     let opts = super::host_options::read(&options).map_err(argument_error)?;
     let mut callbacks =
         HostCallbacks::new(renderer_names, renderer_callbacks, transform_callbacks)?;
-    let read = tree.map(|(text, declared)| {
-        // A malformed declaration gets its error from the tree reader.
-        let declared: Vec<_> = serde_json::from_str(&declared).unwrap_or_default();
-        callbacks.read_tree(&text, &declared)
-    });
+    let read = tree.map(|text| callbacks.read_tree(&text));
     let tree = match read.transpose() {
         Ok(tree) => tree,
         Err(error) => return Ok(error_response(&error)),

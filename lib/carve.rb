@@ -149,8 +149,8 @@ module Carve
       callbacks = []
       standard = {}
       tree = stringify(tree) unless tree.nil?
-      # An envelope may leave the declarations to its document.
-      declared = tree.nil? ? [] : Array(tree["extensions"] || (tree["document"].is_a?(Hash) ? tree["document"]["extensions"] : nil))
+      # An envelope may declare extensions itself, in its document, or in both.
+      declared = [tree, tree.is_a?(Hash) ? tree["document"] : nil].grep(Hash).flat_map { |part| Array(part["extensions"]) }
       (renderers || {}).each do |name, renderer|
         if renderer.to_s == "standard" && (renderer.is_a?(String) || renderer.is_a?(Symbol))
           standard[name.to_s] = "standard"
@@ -171,7 +171,7 @@ module Carve
       transforms.each do |callback|
         raise ExtensionUnavailable, "transform must respond to call" unless callback.respond_to?(:call)
       end
-      tree_json = tree.nil? ? nil : [JSON.generate(tree, max_nesting: false), JSON.generate(declared, max_nesting: false)]
+      tree_json = tree.nil? ? nil : JSON.generate(tree, max_nesting: false)
       host_options = standard.empty? ? options : options.merge(renderers: standard)
       response = JSON.parse(_render_host(source_utf8(source), tree_json, JSON.generate(stringify(host_options)), names, callbacks, transforms, refuse_losses), max_nesting: false)
       raise EngineError.new(response["error"]) if response.key?("error")
